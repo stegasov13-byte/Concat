@@ -592,7 +592,7 @@ impl Studio {
     /// project's `audio` folder, made and imported when it is not there
     /// yet. A file of that name that is not this sound - another size -
     /// leaves it alone and the copy takes a numbered name.
-    fn adopt_sound(&mut self, name: &str, path: &Path) -> Result<MediaId, String> {
+    pub(crate) fn adopt_sound(&mut self, name: &str, path: &Path) -> Result<MediaId, String> {
         let project = self
             .session
             .as_ref()

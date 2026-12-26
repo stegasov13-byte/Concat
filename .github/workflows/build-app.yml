@@ -589,7 +589,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          app=Concat.app
+          app="Tarvelo Studio.app"
           rm -rf "$app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
           cp "src/target/${{ matrix.target }}/app/concat" "$app/Contents/MacOS/concat"
@@ -614,8 +614,8 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleName</key><string>Concat</string>
-            <key>CFBundleDisplayName</key><string>Concat</string>
+            <key>CFBundleName</key><string>Tarvelo Studio</string>
+            <key>CFBundleDisplayName</key><string>Tarvelo Studio</string>
             <key>CFBundleIdentifier</key><string>app.concat.editor</string>
             <key>CFBundleVersion</key><string>${VERSION}</string>
             <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -627,7 +627,7 @@ jobs:
             <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
             <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
             <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later. See THIRD_PARTY_NOTICES.md.</string>
-            <key>NSMicrophoneUsageDescription</key><string>Concat records voiceovers from your microphone.</string>
+            <key>NSMicrophoneUsageDescription</key><string>Tarvelo Studio records voiceovers from your microphone.</string>
           </dict>
           </plist>
           PLIST
@@ -685,8 +685,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          app=Concat.app
-          dmg="Concat-${VERSION}-macos-${{ matrix.arch }}.dmg"
+          app="Tarvelo Studio.app"
+          dmg="Tarvelo-Studio-${VERSION}-macos-${{ matrix.arch }}.dmg"
           if [ -n "${CERT_P12}" ] && [ -n "${IDENTITY}" ]; then
             keychain=$RUNNER_TEMP/signing.keychain-db
             echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -719,7 +719,7 @@ jobs:
           # "Resource busy" - Spotlight or XProtect still on the folder - and
           # that failed a whole bundle run. Tried again, a few seconds apart.
           for attempt in 1 2 3 4 5; do
-            if hdiutil create -volname Concat -srcfolder "$app" -ov -format UDZO "$dmg"; then
+            if hdiutil create -volname "Tarvelo Studio" -srcfolder "$app" -ov -format UDZO "$dmg"; then
               break
             fi
             if [ "$attempt" = 5 ]; then
@@ -744,7 +744,7 @@ jobs:
       - name: Smoke test (macOS)
         if: matrix.platform == 'macos'
         timeout-minutes: 10
-        run: scripts/ci/smoke-macos.sh Concat.app
+        run: scripts/ci/smoke-macos.sh "Tarvelo Studio.app"
 
       # ── Package: Linux ─────────────────────────────────────────────────
       # The binary, the FFmpeg runtime libraries it loads from lib/ beside

@@ -124,6 +124,9 @@ def code_keys() -> set[str]:
     for table in KEY_TABLES:
         text = live((ROOT / table).read_text(encoding="utf-8"), True)
         out.update(unescape(m.group(1)) for m in re.finditer(LITERAL, text) if KEY.match(unescape(m.group(1))))
+    # The caption styles that ship name themselves by key, in their packages.
+    for style in (ROOT / "src" / "crates" / "concat-host" / "caption-styles").glob("*/caption.toml"):
+        out.update(re.findall(r'^name_key = "([^"]+)"', style.read_text(encoding="utf-8"), re.M))
     # A literal that is only a place to fill - `I18n.t1("{0}", ...)` - is
     # passed through and is not a string to translate.
     return {key for key in out if key.strip("{}0123456789 ")}

@@ -1,0 +1,38 @@
+# The same line on a black bar of its own.
+format = 1
+
+[caption]
+id = "tarvelo.bar"
+name_key = "captionStyle.tarveloBar"
+[caption.names]
+en = "Line on black"
+de = "Zeile auf Schwarz"
+ru = "Строка на чёрном"
+
+[caption.samples]
+en = "And you never asked me"
+de = "Und du hast mich nie gefragt"
+ru = "А ты меня не спросил"
+
+[layout]
+chars_per_line = 22
+lines = 1
+max_seconds = 5.0
+
+[look]
+font_family = "Inter"
+font_weight = 700
+size = 0.75
+color = "#f0f0f0"
+plate = "#000000"
+plate_radius = 0.0
+
+[words.upcoming]
+opacity = 0.0
+
+[words.keyword]
+color = "#d62622"
+
+[motion]
+kind = "rise"
+seconds = 0.12

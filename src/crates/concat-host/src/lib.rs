@@ -20,6 +20,7 @@
 //! and cancels through flags, and the caller decides which thread it runs on.
 
 pub mod awake;
+pub mod browser;
 pub mod brush;
 pub mod capcut;
 pub mod caption_styles;
@@ -29,32 +30,40 @@ pub mod consolidate;
 pub mod crash;
 pub mod cutout;
 pub mod dirs;
+pub mod dreamina;
 #[cfg(test)]
 mod earlier_project_tests;
 pub mod enhance;
 pub mod export;
 pub mod export_apart;
+pub mod eyes;
+pub mod flow;
 pub mod jobs;
 pub mod lock;
 pub mod logs;
+pub mod lumean;
 pub mod machine;
 pub mod media;
 pub mod memory;
 pub mod models;
 pub mod net;
+pub mod notice;
 pub mod playback;
 pub mod preview;
 #[cfg(test)]
 mod project_save_tests;
 pub mod projects;
 pub mod proxy;
+pub mod queue;
 pub mod record;
 pub mod reverse;
 mod route;
+pub mod scene;
 pub mod session;
 pub mod sounds;
 pub mod srt;
 pub mod stabilize;
+pub mod steps;
 pub mod templates;
 #[cfg(test)]
 mod test_doc;

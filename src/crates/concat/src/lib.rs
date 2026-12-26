@@ -92,10 +92,12 @@ use host::{Host, Shell};
 use panes::Msg;
 use panes::captions::CaptionsMsg;
 use panes::export::ExportMsg;
+use panes::make::MakeMsg;
 use panes::media_bin::MediaMsg;
 use panes::monitor::MonitorMsg;
 use panes::project::ProjectMsg;
 use panes::relink::RelinkMsg;
+use panes::scene::SceneMsg;
 use panes::settings::SettingsMsg;
 use panes::sounds::SoundsMsg;
 use panes::speech::SpeechMsg;
@@ -669,8 +671,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.set_app_menu_items(ModelRc::from(models.bar.clone()));
         app.set_transcribers(ModelRc::from(models.transcribers.clone()));
         app.set_voices(ModelRc::from(models.voices.clone()));
-        app.set_versions(ModelRc::from(models.versions.clone()));
-        app.set_version_details(ModelRc::from(models.version_details.clone()));
         editor.set_seats(ModelRc::from(models.seats.clone()));
         editor.set_dividers(ModelRc::from(models.dividers.clone()));
         app.set_recents(ModelRc::from(models.recents.clone()));
@@ -1776,6 +1776,40 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.prefs.caption_look = Some(id.to_string());
             state.prefs.save(&state.host.dirs);
         }));
+    {
+        use crate::panes::captions::StyleMsg as M;
+        let styles = app.global::<crate::ui::CaptionStyles>();
+        styles.on_asked_edited(on_window!(|state, text: SharedString| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Asked(text.into()))));
+        }));
+        styles.on_choose_sample(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::ChooseSample)));
+        }));
+        styles.on_drop_sample(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Sample(None))));
+        }));
+        styles.on_make(on_window!(|state, change: bool| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Make { change })));
+        }));
+        styles.on_from_file(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::ChooseFile)));
+        }));
+        styles.on_remove(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Remove)));
+        }));
+        styles.on_apply(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Apply)));
+        }));
+        styles.on_words(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Words)));
+        }));
+        styles.on_stop(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::Stop)));
+        }));
+        styles.on_sign_in(on_window!(|state| {
+            state.handle(Msg::Captions(CaptionsMsg::Style(M::SignIn)));
+        }));
+    }
     app.global::<Meters>().on_clip_cleared({
         let weak = app.as_weak();
         move || {
@@ -2257,6 +2291,96 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.handle(Msg::Relink(RelinkMsg::Dismiss));
     }));
 
+    // ── the Create card ──
+    app.on_make_open(on_window!(|state| {
+        state.handle(Msg::Make(MakeMsg::Open));
+    }));
+    app.on_make_closed(on_window!(|state| {
+        state.handle(Msg::Make(MakeMsg::Close));
+    }));
+    app.on_make_press(on_window!(|state, act: ui::MakeAct, row: i32| {
+        state.handle(Msg::Make(MakeMsg::Press(act, row)));
+    }));
+    app.on_make_edited(on_window!(
+        |state, field: ui::MakeField, text: SharedString| {
+            state.handle(Msg::Make(MakeMsg::Edited(field, text.to_string())));
+        }
+    ));
+    app.on_make_chose(on_window!(|state, pick: ui::MakePick, index: i32| {
+        state.handle(Msg::Make(MakeMsg::Chose(pick, index)));
+    }));
+
+    // ── the scene card ──
+    app.on_scene_limit_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Scene(SceneMsg::LimitEdited(text.to_string())));
+    }));
+    app.on_scene_queue(on_window!(|state| {
+        state.handle(Msg::Make(MakeMsg::AddScene));
+    }));
+    app.on_scene_open(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Open));
+    }));
+    app.on_scene_closed(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Close));
+    }));
+    app.on_scene_tab_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::TabChanged(index)));
+    }));
+    app.on_scene_choose(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::ChooseScene));
+    }));
+    app.on_scene_reload(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Reload));
+    }));
+    app.on_scene_model_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::ModelChanged(index)));
+    }));
+    app.on_scene_duration_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Scene(SceneMsg::DurationEdited(text.to_string())));
+    }));
+    app.on_scene_ratio_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::RatioChanged(index)));
+    }));
+    app.on_scene_resolution_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::ResolutionChanged(index)));
+    }));
+    app.on_scene_paid_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::PaidChanged(index)));
+    }));
+    app.on_scene_choose_source(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::ChooseSource));
+    }));
+    app.on_scene_choose_prompt(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::ChoosePrompt));
+    }));
+    app.on_scene_prompt_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Scene(SceneMsg::PromptEdited(text.to_string())));
+    }));
+    app.on_scene_name_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Scene(SceneMsg::NameEdited(text.to_string())));
+    }));
+    app.on_scene_pick(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Pick));
+    }));
+    app.on_scene_choose_file(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::ChooseFile(index)));
+    }));
+    app.on_scene_build(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Build));
+    }));
+    app.on_scene_review(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Review));
+    }));
+    app.on_scene_go_to(on_window!(|state, index: i32| {
+        state.handle(Msg::Scene(SceneMsg::GoTo(index)));
+    }));
+    app.on_scene_cancel(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::Cancel));
+    }));
+    app.on_scene_sign_in(on_window!(|state| {
+        state.handle(Msg::Scene(SceneMsg::SignIn));
+    }));
+
     // ── the dialogs ──
     app.on_export_clicked(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Open));
@@ -2516,18 +2640,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_server_revert(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::ServerRevert));
-    }));
-    app.on_settings_check_updates(on_window!(|state| {
-        state.handle(Msg::Settings(SettingsMsg::CheckUpdates));
-    }));
-    app.on_settings_version_chosen(on_window!(|state, index: i32| {
-        state.handle(Msg::Settings(SettingsMsg::VersionChosen(index)));
-    }));
-    app.on_settings_install_version(on_window!(|state| {
-        state.handle(Msg::Settings(SettingsMsg::InstallVersion));
-    }));
-    app.on_settings_install_cancel(on_window!(|state| {
-        state.handle(Msg::Settings(SettingsMsg::InstallCancel));
     }));
     app.on_model_activated(on_window!(|state, id: SharedString| {
         state.handle(Msg::Settings(SettingsMsg::ModelActivated(id.to_string())));

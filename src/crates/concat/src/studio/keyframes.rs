@@ -1970,14 +1970,18 @@ impl Studio {
         );
         sync(&models.transcribers, self.settings.transcriber_rows());
         sync(&models.voices, self.settings.voice_rows());
-        sync(&models.versions, self.settings.version_rows());
-        sync(&models.version_details, self.settings.version_details());
         set_changed(
             app.get_relink(),
             self.relink.data(self),
             same_relink,
             |data| app.set_relink(data),
         );
+        set_changed(app.get_make(), self.make.data(self), same_make, |data| {
+            app.set_make(data);
+        });
+        set_changed(app.get_scene(), self.scene.data(), same_scene, |data| {
+            app.set_scene(data);
+        });
         app.set_confirm(self.confirm_data());
 
         // The speech sheets, and the lists they choose from.
@@ -2037,6 +2041,12 @@ impl Studio {
         if styles_global.get_picked_id().as_str() != picked {
             styles_global.set_picked_id(picked.into());
         }
+        let making = self.captions.style_data(self);
+        styles_global.set_asked(making.asked.into());
+        styles_global.set_sample(making.sample.into());
+        styles_global.set_busy(making.busy);
+        styles_global.set_signed_out(making.signed_out);
+        styles_global.set_own(making.own);
         let editor = app.global::<Editor>();
         set_changed(
             editor.get_captions_sheet(),

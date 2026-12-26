@@ -1,0 +1,41 @@
+# Large capitals in up to three lines, the keyword red and larger; the words
+# come in softly and do not move.
+format = 1
+
+[caption]
+id = "tarvelo.overlay"
+name_key = "captionStyle.tarveloOverlay"
+[caption.names]
+en = "Overlay"
+de = "Overlay"
+ru = "Оверлей"
+
+[caption.samples]
+en = "And you never\nasked me"
+de = "Und du hast mich\nnie gefragt"
+ru = "А ты меня\nне спросил"
+
+[layout]
+chars_per_line = 12
+lines = 3
+max_seconds = 5.0
+
+[look]
+font_family = "Inter"
+font_weight = 900
+size = 0.8
+color = "#f6f6f6"
+case = "upper"
+line_height = 1.0
+shadow = true
+
+[words.upcoming]
+opacity = 0.0
+
+[words.keyword]
+color = "#ce201e"
+scale = 1.3
+
+[motion]
+kind = "fade"
+seconds = 0.2

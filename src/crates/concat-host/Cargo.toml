@@ -62,6 +62,8 @@ serde = { version = "1", features = ["derive"] }
 # manifests are; see caption_styles.rs.
 toml = "1.1"
 schemars = { workspace = true, optional = true }
+# Files are handed to a page of our own browser as text.
+base64 = "0.22"
 serde_json.workspace = true
 
 # Engine-owned audio playback: cpal talks to the output device, memmap2 keeps

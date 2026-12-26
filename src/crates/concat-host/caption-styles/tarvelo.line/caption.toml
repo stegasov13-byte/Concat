@@ -1,0 +1,38 @@
+# One phrase in one line on the picture: each word rises in as it is said, the
+# keyword is red. No outline, no plate.
+format = 1
+
+[caption]
+id = "tarvelo.line"
+name_key = "captionStyle.tarveloLine"
+[caption.names]
+en = "Line on the picture"
+de = "Zeile im Bild"
+ru = "Строка на видео"
+
+[caption.samples]
+en = "And you never asked me"
+de = "Und du hast mich nie gefragt"
+ru = "А ты меня не спросил"
+
+[layout]
+chars_per_line = 22
+lines = 1
+max_seconds = 5.0
+
+[look]
+font_family = "Inter"
+font_weight = 700
+size = 0.75
+color = "#f0f0f0"
+shadow = true
+
+[words.upcoming]
+opacity = 0.0
+
+[words.keyword]
+color = "#ff3a30"
+
+[motion]
+kind = "rise"
+seconds = 0.12

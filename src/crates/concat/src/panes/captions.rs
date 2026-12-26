@@ -16,6 +16,10 @@
 //! The sheet also reads a SubRip file in as captions, with the same look,
 //! and writes the timeline's captions out as one.
 
+mod style;
+
+pub use style::StyleMsg;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -133,6 +137,8 @@ pub enum CaptionsMsg {
     ListDelete,
     /// The selected captions moved by this many seconds.
     ListNudge(f64),
+    /// A caption style of the person's own.
+    Style(StyleMsg),
     /// The word at the caret marked as a keyword, or not.
     ListKeyword {
         /// The row.
@@ -211,6 +217,8 @@ pub struct CaptionsPane {
     /// painted once, and the same card handed to every publish after, so
     /// the grid is not rebuilt each time.
     pub cards: std::cell::RefCell<std::collections::HashMap<String, crate::ui::CaptionStyleCard>>,
+    /// The style being made.
+    maker: style::StyleMaker,
     /// The captions selected in the caption list.
     list_selected: Vec<ItemId>,
     /// The row last clicked in it, which a Shift-click selects from.
@@ -352,6 +360,7 @@ impl CaptionsPane {
                             let _told = crate::studio::Asked::told();
                             studio.apply(Command::Batch { commands });
                             studio.notify(&tf("captions.addedCaptions", &[&count]), false);
+                            self.after_heard(studio);
                         }
                     }
                     // Asked for: the sheet is already on its way down.
@@ -480,6 +489,7 @@ impl CaptionsPane {
                     edit_captions(studio, vec![CaptionEdit::Shift { items, by }]);
                 }
             }
+            CaptionsMsg::Style(msg) => self.style(msg, studio),
             CaptionsMsg::ListKeyword { index, caret } => {
                 if let Some(row) = list_rows(studio).into_iter().nth(index)
                     && let Some(word) = word_at(&row.text, caret)

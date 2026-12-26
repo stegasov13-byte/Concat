@@ -67,7 +67,7 @@ export struct ShortcutData {
 export struct SettingsData {
     open: bool,
     /// 0 General, 1 Appearance, 2 Transcriber, 3 Speech, 4 Remote, 5 About,
-    /// 6 Version, 7 Shortcuts
+    /// 7 Shortcuts
     tab: int,
     language: int,
     /// what the log records: 0 errors only, 1 warnings, 2 normal, 3
@@ -128,20 +128,6 @@ export struct SettingsData {
     /// "3 installed · 612 MB on disk"
     disk: string,
     version: string,
-    /// what the Version page says under the version: looking, up to date,
-    /// a newer release out, or why it could not look
-    update-status: string,
-    checking: bool,
-    /// which of the sheet's `versions` the dropdown shows
-    version-choice: int,
-    /// a switch in flight: how far its download is, and "12 MB of 90 MB"
-    installing: bool,
-    install-progress: float,
-    install-transferred: string,
-    /// Install is live: a release is listed and this build came from a
-    /// package that can be put in place; and why not, when not
-    can-install: bool,
-    install-note: string,
     /// The Shortcuts page's rows, in the order the page draws them.
     shortcuts: [ShortcutData],
     /// The row listening for its keys: its action id, or "" when none
@@ -660,8 +646,6 @@ export component SettingsDialog inherits Sheet {
     in property <[ModelData]> voices;
     /// the releases a person can switch to, newest first, and beside each
     /// the day it came out - or that it is this one
-    in property <[string]> versions;
-    in property <[string]> version-details;
     in property <[string]> languages;
     /// The system report, as rows. See system_facts() in main.rs.
     in property <[SystemFactData]> system-facts;
@@ -713,15 +697,12 @@ export component SettingsDialog inherits Sheet {
     callback server-apply();
     callback server-revert();
     /// the Version page: look for the releases, pick one, put it in place
-    callback check-updates();
-    callback version-chosen(index: int);
-    callback install-version();
-    callback install-cancel();
     callback model-activated(id: string);
     callback model-download(id: string);
     callback model-cancel(id: string);
     callback model-remove(id: string);
     callback model-open-link(id: string);
+    callback source-code();
     callback model-choose-file(id: string);
     /// The Shortcuts page: a row asked for the next keys it should be
     /// bound to, one row put back as it ships, and all of them put back.
@@ -760,7 +741,6 @@ export component SettingsDialog inherits Sheet {
         {label: I18n.t("common.transcriber"), glyph: Glyph.waveform, page: 2},
         {label: I18n.t("common.speech"), glyph: Glyph.music, page: 3},
         {label: I18n.t("settings.automation"), glyph: Glyph.lock, page: 4},
-        {label: I18n.t("settings.version"), glyph: Glyph.tag, page: 6},
         {label: I18n.t("settings.about"), glyph: Glyph.sparkle, page: 5},
     ];
 
@@ -1655,106 +1635,6 @@ export component SettingsDialog inherits Sheet {
                 }
             }
 
-            // The Version page: which release this is, whether a newer one
-            // is out, and any release from 0.2.5 on put in this one's place.
-            if root.data.tab == 6: VerticalLayout {
-                DialogSection {
-                    ruled: false;
-                    first: true;
-                    title: I18n.t("settings.version");
-
-                    VerticalLayout {
-                        spacing: 8px;
-
-                        Text {
-                            text: I18n.t1("settings.concat", "\{root.data.version}");
-                            color: Theme.fg;
-                            font-size: Theme.fs-lg;
-                            font-weight: Theme.weight-title;
-                        }
-
-                        Text {
-                            text: root.data.update-status;
-                            color: Theme.fg-muted;
-                            font-size: Theme.fs-prose;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            alignment: start;
-
-                            Button {
-                                label: root.data.checking
-                                    ? I18n.t("settings.checkingForUpdates")
-                                    : I18n.t("settings.checkForUpdates");
-                                enabled: !root.data.checking;
-                                clicked => { root.check-updates(); }
-                            }
-                        }
-                    }
-                }
-
-                DialogSection {
-
-                    ruled: false;
-                    title: I18n.t("settings.switchVersion");
-                    hint: I18n.t("settings.switchVersionNote");
-
-                    VerticalLayout {
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            Select {
-                                horizontal-stretch: 1;
-                                options: root.versions;
-                                details: root.version-details;
-                                current: root.data.version-choice;
-                                placeholder: I18n.t("settings.noReleasesYet");
-                                enabled: root.versions.length > 0 && !root.data.installing;
-                                changed(index) => { root.version-chosen(index); }
-                            }
-
-                            if !root.data.installing: Button {
-                                label: I18n.t("settings.install");
-                                glyph: Glyph.import;
-                                primary: true;
-                                enabled: root.data.can-install;
-                                clicked => { root.install-version(); }
-                            }
-
-                            if root.data.installing: Button {
-                                label: I18n.t("common.cancel");
-                                glyph: Glyph.close;
-                                ghost: true;
-                                clicked => { root.install-cancel(); }
-                            }
-                        }
-
-                        if root.data.install-note != "": Text {
-                            text: root.data.install-note;
-                            color: Theme.fg-muted;
-                            font-size: Theme.fs-prose;
-                            wrap: word-wrap;
-                        }
-
-                        if root.data.installing: VerticalLayout {
-                            spacing: 6px;
-
-                            Progress { value: root.data.install-progress; }
-
-                            Text {
-                                text: root.data.install-transferred;
-                                color: Theme.fg-muted;
-                                font-family: Theme.font-technical;
-                                font-size: Theme.fs-sm;
-                            }
-                        }
-                    }
-                }
-            }
-
             if root.data.tab == 5: VerticalLayout {
                 padding-top: 10px;
 
@@ -1771,6 +1651,23 @@ export component SettingsDialog inherits Sheet {
                         color: Theme.fg;
                         font-size: Theme.fs-lg;
                         font-weight: Theme.weight-title;
+                    }
+
+                    // Whose work this is made from, and where its source is:
+                    // the licence asks for both.
+                    Text {
+                        text: I18n.t("settings.basedOn");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            glyph: Glyph.github;
+                            label: I18n.t("settings.sourceCode");
+                            clicked => { root.source-code(); }
+                        }
                     }
                 }
 
