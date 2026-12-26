@@ -1266,5 +1266,9 @@
   "voices.styles": "Stile",
   "voices.stylesHint": "Ein Stil ist eine Stimme mit Effekten. Wähle einen, um in ihm zu schreiben: Die Effekte landen auf dem Sprachclip, wo du sie ändern kannst.",
   "voices.voices": "Stimmen",
-  "voices.yours": "Deine Stimmen"
+  "voices.yours": "Deine Stimmen",
+  "happyOne.checking": "Prüfe auf doppelte Bilder …",
+  "happyOne.smooth": "Flüssig: keine doppelten Bilder",
+  "happyOne.repeats": "{0} von {1} Bildern sind doppelt",
+  "happyOne.unchecked": "Die Datei konnte nicht auf doppelte Bilder geprüft werden"
 }

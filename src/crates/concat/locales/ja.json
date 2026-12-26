@@ -1266,5 +1266,9 @@
   "voices.styles": "スタイル",
   "voices.stylesHint": "スタイルはエフェクト付きのボイスです。選ぶとその声で書けます。エフェクトは音声クリップに付き、あとから変更できます。",
   "voices.voices": "ボイス",
-  "voices.yours": "あなたのボイス"
+  "voices.yours": "あなたのボイス",
+  "happyOne.checking": "Checking for repeated frames…",
+  "happyOne.smooth": "Smooth: no repeated frames",
+  "happyOne.repeats": "{0} of {1} frames repeat",
+  "happyOne.unchecked": "The file could not be checked for repeated frames"
 }

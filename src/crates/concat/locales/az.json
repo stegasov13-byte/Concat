@@ -1266,5 +1266,9 @@
   "voices.styles": "Üslublar",
   "voices.stylesHint": "Üslub effektləri olan səsdir. Onunla yazmaq üçün birini seçin: effektlər nitq klipinə düşür və orada dəyişə bilərsiniz.",
   "voices.voices": "Səslər",
-  "voices.yours": "Sizin səsləriniz"
+  "voices.yours": "Sizin səsləriniz",
+  "happyOne.checking": "Checking for repeated frames…",
+  "happyOne.smooth": "Smooth: no repeated frames",
+  "happyOne.repeats": "{0} of {1} frames repeat",
+  "happyOne.unchecked": "The file could not be checked for repeated frames"
 }

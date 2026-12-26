@@ -1266,5 +1266,9 @@
   "voices.styles": "انداز",
   "voices.stylesHint": "انداز ایفیکٹس والی صوت ہے۔ اس میں لکھنے کے لیے کوئی ایک چنیں: ایفیکٹس تقریر کی کلپ پر لگتے ہیں، جہاں آپ انہیں بدل سکتے ہیں۔",
   "voices.voices": "صوتیں",
-  "voices.yours": "آپ کی صوتیں"
+  "voices.yours": "آپ کی صوتیں",
+  "happyOne.checking": "Checking for repeated frames…",
+  "happyOne.smooth": "Smooth: no repeated frames",
+  "happyOne.repeats": "{0} of {1} frames repeat",
+  "happyOne.unchecked": "The file could not be checked for repeated frames"
 }

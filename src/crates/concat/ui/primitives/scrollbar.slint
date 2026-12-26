@@ -178,3 +178,91 @@ export component ThinHScrollbar inherits Rectangle {
         }
     }
 }
+
+// The bar beside the lanes: a thumb that moves through the stack and, at the
+// foot, a grip that stretches every lane at once - down for taller, up for
+// lower. The grip stays where it is while it is pulled, so the hand is
+// measured against the window and not against what it is changing.
+export component StackBar inherits Rectangle {
+    /// how much of the stack does not fit
+    in property <length> overflow;
+    /// how far down it is parked, 0..overflow
+    in property <length> offset;
+
+    callback scrolled(offset: length);
+    callback taller(factor: float);
+
+    width: 14px;
+    background: Theme.raised;
+
+    property <length> grip-h: 26px;
+    property <length> gutter: Math.max(0px, root.height - root.grip-h);
+    property <length> thumb-h: Math.min(root.gutter, Math.max(24px,
+        root.gutter * root.gutter / Math.max(1px, root.gutter + root.overflow)));
+    property <length> travel: Math.max(0px, root.gutter - root.thumb-h);
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.overflow > 0px
+            ? root.travel * Math.min(root.offset, root.overflow) / root.overflow
+            : 0px;
+        width: slide.pressed || slide.has-hover ? 8px : 6px;
+        height: root.thumb-h;
+        border-radius: self.width / 2;
+        background: slide.pressed || slide.has-hover ? Theme.fg-dim : Theme.line-strong;
+    }
+
+    slide := TouchArea {
+        property <length> origin;
+        property <length> from;
+
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.gutter;
+
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.origin = self.mouse-y;
+                self.from = root.offset;
+            }
+        }
+        moved => {
+            if (root.travel > 0px && root.overflow > 0px) {
+                root.scrolled(Math.max(0px, Math.min(root.overflow,
+                    self.from + (self.mouse-y - self.origin) * (root.overflow / root.travel))));
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0;
+        y: root.gutter;
+        width: parent.width;
+        height: root.grip-h;
+
+        for line in 3: Rectangle {
+            x: 3px;
+            y: 8px + line * 4px;
+            width: parent.width - 6px;
+            height: 2px;
+            border-radius: 1px;
+            background: pull.pressed || pull.has-hover ? Theme.accent : Theme.fg-dim;
+        }
+
+        pull := TouchArea {
+            property <length> last;
+
+            mouse-cursor: ns-resize;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    self.last = self.mouse-y;
+                }
+            }
+            moved => {
+                root.taller(Math.pow(1.007, (self.mouse-y - self.last) / 1px));
+                self.last = self.mouse-y;
+            }
+        }
+    }
+}

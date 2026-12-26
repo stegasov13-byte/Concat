@@ -420,6 +420,16 @@ pub fn draw_all(
     mut report: impl FnMut(Vec<String>, bool),
 ) {
     const BATCH: usize = 12;
+    // Not on an Intel Mac: its old cards, on a macOS newer than Apple gave
+    // them a driver for, hang drawing the hundred of these in a row, and
+    // the monitor and the window with them. The shelves show names alone.
+    if cfg!(all(target_os = "macos", target_arch = "x86_64"))
+        && std::env::var_os("CONCAT_REQUIRE_GPU").is_none()
+    {
+        log::info!("cards: left undrawn on an Intel Mac");
+        report(Vec::new(), true);
+        return;
+    }
     // Nothing lent, and every adapter there is to ask a software one - a
     // safe start, or the machine without a driver, which starts as one:
     // the cards would be left undrawn on it anyway, so no whole device is

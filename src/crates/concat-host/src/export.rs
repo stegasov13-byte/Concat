@@ -46,6 +46,8 @@ pub struct ExportSpec {
     /// An HDR timeline written as HDR, its own HLG or PQ, rather than
     /// tone-mapped to SDR. Nothing for an SDR timeline.
     pub hdr: bool,
+    /// "Happy One": every frame of unevenly stamped footage shown once.
+    pub happy_one: bool,
 }
 
 /// One progress report: which frame of how many, in which stage.
@@ -112,6 +114,7 @@ pub fn request_for(
         color_range: spec.color_range,
         color_space: concat_export::ColorSpace::of(&frame.color),
         hdr: spec.hdr,
+        happy_one: spec.happy_one,
         effect_time_offset: 0.0,
         canvas: [canvas.r, canvas.g, canvas.b, canvas.a],
         clips,

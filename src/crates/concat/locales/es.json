@@ -1266,5 +1266,9 @@
   "voices.styles": "Estilos",
   "voices.stylesHint": "Un estilo es una voz con efectos. Elige uno para escribir con él: los efectos van al clip de voz, donde puedes cambiarlos.",
   "voices.voices": "Voces",
-  "voices.yours": "Tus voces"
+  "voices.yours": "Tus voces",
+  "happyOne.checking": "Checking for repeated frames…",
+  "happyOne.smooth": "Smooth: no repeated frames",
+  "happyOne.repeats": "{0} of {1} frames repeat",
+  "happyOne.unchecked": "The file could not be checked for repeated frames"
 }

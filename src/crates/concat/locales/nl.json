@@ -1266,5 +1266,9 @@
   "voices.styles": "Stijlen",
   "voices.stylesHint": "Een stijl is een stem met effecten. Kies er een om erin te schrijven: de effecten komen op de spraakclip, waar je ze kunt aanpassen.",
   "voices.voices": "Stemmen",
-  "voices.yours": "Jouw stemmen"
+  "voices.yours": "Jouw stemmen",
+  "happyOne.checking": "Checking for repeated frames…",
+  "happyOne.smooth": "Smooth: no repeated frames",
+  "happyOne.repeats": "{0} of {1} frames repeat",
+  "happyOne.unchecked": "The file could not be checked for repeated frames"
 }

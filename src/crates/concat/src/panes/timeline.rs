@@ -88,11 +88,16 @@ pub enum TimelineMsg {
     ZoomToFit(f32),
     ZoomIn,
     ZoomOut,
+    /// Every lane this many times as tall as now.
+    Taller(f32),
     /// The lanes are this wide on screen now, in logical pixels.
     Resized(f32),
     /// A project opened: the view starts at the beginning, nothing locked.
     Reset,
 }
+
+/// The least and the most every lane can be stretched to.
+pub const TALL: (f32, f32) = (0.4, 3.0);
 
 /// The timeline's view.
 pub struct TimelinePane {
@@ -104,6 +109,9 @@ pub struct TimelinePane {
     /// Hand tool: wheel and drag pan time instead of scrolling the stack.
     pub pan_mode: bool,
     pub lane_view: HashMap<String, LaneView>,
+    /// How much taller than their own size every lane is drawn: the bar at
+    /// the right of the lanes, pulled by its foot.
+    pub tall: f32,
     /// The lanes' width on screen, in logical pixels; zero until Slint has
     /// said, and then every clip is published.
     pub width: f32,
@@ -118,6 +126,7 @@ impl Default for TimelinePane {
             snap: true,
             pan_mode: false,
             lane_view: HashMap::new(),
+            tall: 1.0,
             width: 0.0,
         }
     }
@@ -196,6 +205,11 @@ impl TimelinePane {
             TimelineMsg::ZoomOut => {
                 let anchor = self.default_anchor(studio);
                 self.zoom(ZOOM_STEP, anchor);
+            }
+            TimelineMsg::Taller(factor) => {
+                if factor.is_finite() && factor > 0.0 {
+                    self.tall = (self.tall * factor).clamp(TALL.0, TALL.1);
+                }
             }
             TimelineMsg::Resized(width) => {
                 self.width = width.max(0.0);

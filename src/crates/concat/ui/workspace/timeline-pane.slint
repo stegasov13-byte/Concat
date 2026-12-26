@@ -9,7 +9,7 @@ import { Glyph } from "../icons.slint";
 import { Editor } from "../editor.slint";
 import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
 import { HairlineSplitter } from "splitter.slint";
-import { ThinHScrollbar, ThinScrollbar } from "../primitives/scrollbar.slint";
+import { StackBar, ThinHScrollbar, ThinScrollbar } from "../primitives/scrollbar.slint";
 import {
     ClipData, DropData, TimelineTabData, TimelineTool, TrackData, TrackSize,
 } from "../timeline/model.slint";
@@ -134,6 +134,7 @@ export component TimelinePane inherits Rectangle {
     callback zoom-to-fit(width: length);
     callback zoom(factor: float, anchor-seconds: float);
     callback lanes-resized(width: float);
+    callback lanes-taller(factor: float);
 
     // ── the grid ─────────────────────────────────────────────────────────
     in property <[TrackData]> tracks;
@@ -554,7 +555,7 @@ export component TimelinePane inherits Rectangle {
             lanes := Lanes {
                 x: root.headers-w + 1px;
                 y: 0;
-                width: Math.max(0px, parent.width - root.headers-w - 1px - root.meters-w);
+                width: Math.max(0px, parent.width - root.headers-w - 1px - root.meters-w - stack.width);
                 height: parent.height;
 
                 tracks: root.tracks;
@@ -636,6 +637,20 @@ export component TimelinePane inherits Rectangle {
                 scrolled(offset) => {
                     root.scrolled(Math.max(0, (offset / 1px) * root.seconds-per-pixel));
                 }
+            }
+
+            // Down the right of the lanes: where the view is in the stack,
+            // and at its foot a grip that makes every lane taller or lower.
+            stack := StackBar {
+                x: parent.width - root.meters-w - self.width;
+                y: root.ruler-height;
+                height: Math.max(0px, parent.height - root.ruler-height);
+                overflow: root.overflow;
+                offset: root.at;
+                scrolled(to) => {
+                    root.track-scroll = Math.max(0px, Math.min(root.overflow, root.overflow - to));
+                }
+                taller(factor) => { root.lanes-taller(factor); }
             }
 
             // The VU meters, the height of the grid and outside the lanes'

@@ -587,6 +587,10 @@ pub struct ExportSpec {
     /// SDR timeline.
     #[serde(default)]
     pub hdr: Option<bool>,
+    /// Footage stamped unevenly read frame by frame, each shown once.
+    /// True when absent.
+    #[serde(default)]
+    pub happy_one: Option<bool>,
 }
 
 /// The project as it stands after a change: the document in its file's

@@ -1266,5 +1266,9 @@
   "voices.styles": "Stílusok",
   "voices.stylesHint": "A stílus egy hang effektekkel. Válassz egyet, hogy azzal írj: az effektek a beszédklipre kerülnek, ahol módosíthatod őket.",
   "voices.voices": "Hangok",
-  "voices.yours": "Saját hangok"
+  "voices.yours": "Saját hangok",
+  "happyOne.checking": "Checking for repeated frames…",
+  "happyOne.smooth": "Smooth: no repeated frames",
+  "happyOne.repeats": "{0} of {1} frames repeat",
+  "happyOne.unchecked": "The file could not be checked for repeated frames"
 }

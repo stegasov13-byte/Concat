@@ -62,6 +62,12 @@ pub fn unavailable() -> Option<&'static Unavailable> {
                     std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist")
                         .ok()?;
                 let runs = product_version(&plist)?;
+                // What macOS 11 and later tell a program run for
+                // compatibility (`SYSTEM_VERSION_COMPAT`), never a version
+                // a Mac has: nothing is known, so nothing is refused.
+                if runs == "10.16" {
+                    return None;
+                }
                 (packed(runs)? < needs).then(|| Unavailable {
                     needs: dotted(needs),
                     runs: runs.to_owned(),

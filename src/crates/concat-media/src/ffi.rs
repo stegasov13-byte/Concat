@@ -329,6 +329,22 @@ fn start_of(stream: &ffmpeg::format::stream::Stream<'_>) -> Option<Rational> {
 /// its picture starts, or for a file with none, its sound. Taken off every
 /// timestamp read and put back on every seek, by every reader of the file.
 ///
+/// Every stamp in the stream's container index, in seconds, in the index's
+/// order; empty where the container keeps none.
+pub fn index_stamps(stream: &ffmpeg::format::stream::Stream<'_>) -> Vec<Rational> {
+    let time_base = stream.time_base();
+    // SAFETY: the stream belongs to an input open for this call; the index
+    // is libavformat's own array, read by position below the count it
+    // reports, and nothing adds to it while the input is not read.
+    unsafe {
+        let raw = stream.as_ptr().cast_mut();
+        (0..ffmpeg::sys::avformat_index_get_entries_count(raw))
+            .filter_map(|at| ffmpeg::sys::avformat_index_get_entry(raw, at).as_ref())
+            .filter_map(|entry| seconds(entry.timestamp, time_base))
+            .collect()
+    }
+}
+
 /// 1.4 s for MPEG-TS by default and the MTS files cameras write, which
 /// read as 1.4 s into the picture unless it is taken off (audit 2026-09-23,
 /// #9). One origin for the whole file, not each stream its own: the

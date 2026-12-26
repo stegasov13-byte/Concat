@@ -51,6 +51,15 @@ pub enum ExportMsg {
     RateChanged(i32),
     CodecChanged(i32),
     TenBitChanged(bool),
+    /// "Happy One": footage stamped unevenly read frame by frame, and the
+    /// written file checked for repeated frames.
+    HappyOneChanged(bool),
+    /// The written file was checked: its repeated frames, of how many, or
+    /// nothing when it could not be read.
+    Checked {
+        written: String,
+        found: Option<concat_media::even::Smoothness>,
+    },
     /// For an HDR timeline: written HDR (true), or tone-mapped to SDR.
     HdrChanged(bool),
     /// The target bitrate field, in Mbps: the bitrate becomes a custom one.
@@ -91,6 +100,8 @@ pub struct ExportPane {
     /// Index into `VideoCodec::ALL`.
     pub codec: usize,
     pub ten_bit: bool,
+    /// See [`ExportMsg::HappyOneChanged`].
+    pub happy_one: bool,
     /// An HDR timeline written tone-mapped to SDR rather than as it is.
     pub sdr: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
@@ -116,6 +127,7 @@ impl Default for ExportPane {
             custom: false,
             codec: 0,
             ten_bit: false,
+            happy_one: true,
             sdr: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
@@ -161,6 +173,22 @@ impl ExportPane {
                 }
             }
             ExportMsg::TenBitChanged(on) => self.ten_bit = on,
+            ExportMsg::HappyOneChanged(on) => self.happy_one = on,
+            ExportMsg::Checked { written, found } => {
+                let said = match found {
+                    None => tf("happyOne.unchecked", &[]),
+                    Some(found) if found.is_smooth() => t("happyOne.smooth"),
+                    Some(found) => tf(
+                        "happyOne.repeats",
+                        &[&found.repeats.to_string(), &found.frames.to_string()],
+                    ),
+                };
+                let rough = found.is_none_or(|found| !found.is_smooth());
+                studio.notify(&said, rough);
+                if self.phase == ExportPhase::Done && self.written == written {
+                    self.message = said;
+                }
+            }
             ExportMsg::HdrChanged(on) => self.sdr = !on,
             ExportMsg::BitrateChanged(mbps) => {
                 if mbps.is_finite() {
@@ -228,8 +256,25 @@ impl ExportPane {
             ExportMsg::Finished(Ok(written)) => {
                 self.phase = ExportPhase::Done;
                 self.progress = 1.0;
-                self.written = written;
+                self.written = written.clone();
                 studio.notify(&t("export.exportFinished"), false);
+                if self.happy_one {
+                    self.message = t("happyOne.checking");
+                    let checked = std::thread::Builder::new()
+                        .name("concat check".to_owned())
+                        .spawn(move || {
+                            let found = concat_media::even::check(std::path::Path::new(&written))
+                                .inspect_err(|error| log::warn!("export: not checked: {error}"))
+                                .ok();
+                            on_ui(move |studio, _, _| {
+                                studio.handle(Msg::Export(ExportMsg::Checked { written, found }));
+                            });
+                        });
+                    if let Err(error) = checked {
+                        log::warn!("export: no thread to check the file: {error}");
+                        self.message.clear();
+                    }
+                }
             }
             // Cancelled: nothing to say. Asked for through the sheet, it
             // already went back to idle; stopped any other way, it does
@@ -497,6 +542,7 @@ impl ExportPane {
             preset: "veryfast".into(),
             codec: self.codec(studio),
             ten_bit: self.deep(studio),
+            happy_one: self.happy_one,
             rate_mode: concat_media::RateMode::Average,
             bitrate_kbps: self.target_kbps(studio),
             // Video range, what every player and every platform expects.
@@ -695,6 +741,7 @@ impl ExportPane {
             keeps_alpha: self.codec(studio).keeps_alpha(),
             rate_controlled: self.codec(studio).rate_controlled(),
             ten_bit: self.ten_bit,
+            happy_one: self.happy_one,
             hdr_timeline: is_hdr(&frame.color),
             hdr: self.hdr(studio),
             deep_available: concat_media::VideoCodec::ALL

@@ -933,6 +933,7 @@ impl Api {
             bitrate_kbps: 0,
             color_range,
             hdr,
+            happy_one: spec.happy_one.unwrap_or(true),
         };
 
         let project_path = session.path().to_owned();

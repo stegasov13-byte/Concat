@@ -147,6 +147,7 @@ impl Consolidation {
             color_range: Default::default(),
             color_space,
             hdr,
+            happy_one: false,
             effect_time_offset: start,
             clips,
             resume: None,

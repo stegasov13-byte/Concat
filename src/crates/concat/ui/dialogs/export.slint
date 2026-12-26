@@ -66,6 +66,8 @@ export struct ExportData {
     /// sets its rate.
     rate-controlled: bool,
     ten-bit: bool,
+    /// Every frame of unevenly stamped footage shown once.
+    happy-one: bool,
     /// The timeline is HDR, so the file can be written HDR or SDR.
     hdr-timeline: bool,
     /// It is being written HDR: ten bits, HEVC or AV1.
@@ -298,6 +300,7 @@ component OutputSection inherits DialogSection {
     callback bitrate-changed(mbps: float);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
+    callback happy-one-changed(on: bool);
     callback hdr-changed(on: bool);
 
     title: I18n.t("export.output");
@@ -421,6 +424,21 @@ component OutputSection inherits DialogSection {
             }
         }
     }
+
+    // The name is the same in every language.
+    DialogRow {
+        label: "Happy One";
+        HorizontalLayout {
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.data.happy-one;
+                    toggled(on) => { root.happy-one-changed(on); }
+                }
+            }
+        }
+    }
 }
 
 // What is under the groups: the failure, the progress, the result, and
@@ -528,6 +546,14 @@ component ExportFooter inherits VerticalLayout {
         }
     }
 
+    // What the check of the written file found; see Happy One.
+    if root.data.phase == ExportPhase.done && root.data.message != "": Text {
+        text: root.data.message;
+        color: Theme.fg-muted;
+        font-size: Theme.fs;
+        wrap: word-wrap;
+    }
+
     if root.data.phase == ExportPhase.done: HorizontalLayout {
         spacing: 6px;
         alignment: start;
@@ -598,6 +624,7 @@ export component ExportDialog inherits Rectangle {
     callback rate-changed(index: int);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
+    callback happy-one-changed(on: bool);
     callback hdr-changed(on: bool);
     callback bitrate-changed(mbps: float);
     callback begin();
@@ -733,6 +760,7 @@ export component ExportDialog inherits Rectangle {
                             rate-changed(index) => { root.rate-changed(index); }
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
+                            happy-one-changed(on) => { root.happy-one-changed(on); }
                             hdr-changed(on) => { root.hdr-changed(on); }
                         }
                     }
@@ -772,6 +800,7 @@ export component ExportDialog inherits Rectangle {
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
+                                happy-one-changed(on) => { root.happy-one-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
                             }
                         }
@@ -807,6 +836,7 @@ export component ExportDialog inherits Rectangle {
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
+                                happy-one-changed(on) => { root.happy-one-changed(on); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
                             }
                         }

@@ -223,7 +223,7 @@ impl Studio {
     /// thing on it, without the lanes having to be typed. An empty one takes
     /// the middle size.
     pub(super) fn lane_height(&self, lane: LaneId) -> f32 {
-        match self.lane_size(&lane.to_string()) {
+        let own = match self.lane_size(&lane.to_string()) {
             TrackSize::Small => LANE_SMALL,
             TrackSize::Medium => LANE_MEDIUM,
             TrackSize::Large => LANE_LARGE,
@@ -244,7 +244,9 @@ impl Studio {
                     .fold(0.0_f32, f32::max);
                 if tallest > 0.0 { tallest } else { LANE_MEDIUM }
             }
-        }
+        };
+        // Never under the name strip and one row of the header's switches.
+        (own * self.lanes.tall).max(LANE_LEAST)
     }
 
     /// Every lane's height, top-most first.

@@ -54,6 +54,9 @@ pub struct Order {
     pub color_range: String,
     /// See [`ExportSpec`].
     pub hdr: bool,
+    /// See [`ExportSpec`].
+    #[serde(default)]
+    pub happy_one: bool,
     /// The export's frame.
     pub width: u32,
     /// The export's frame.
@@ -133,6 +136,7 @@ impl Order {
             bitrate_kbps: spec.bitrate_kbps,
             color_range: spec.color_range.name().to_owned(),
             hdr: spec.hdr,
+            happy_one: spec.happy_one,
             width,
             height,
             rate_num,
@@ -170,6 +174,7 @@ impl Order {
             color_range: ColorRange::parse(&self.color_range)
                 .ok_or_else(|| format!("unknown colour range {:?}", self.color_range))?,
             hdr: self.hdr,
+            happy_one: self.happy_one,
         })
     }
 }
@@ -401,6 +406,7 @@ mod tests {
             bitrate_kbps: 0,
             color_range: ColorRange::parse("limited").expect("a range"),
             hdr: false,
+            happy_one: false,
         };
         let order = Order::new(
             &concat_doc::Document::new(),
@@ -445,6 +451,7 @@ mod tests {
             bitrate_kbps: 12_000,
             color_range: ColorRange::Full,
             hdr: true,
+            happy_one: false,
         };
         let order = Order::new(
             &concat_doc::Document::new(),

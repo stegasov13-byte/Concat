@@ -588,6 +588,11 @@ pub struct ExportRequest {
     /// say.
     #[serde(default)]
     pub hdr: bool,
+    /// "Happy One": footage stamped unevenly is read frame by frame, each
+    /// shown once; see [`concat_media::even`]. False when a request does
+    /// not say.
+    #[serde(default)]
+    pub happy_one: bool,
     /// Original timeline origin when rendering a selection moved to zero.
     /// Preserves the global video frame grid and shader clock; audio, clip
     /// clocks and keyframe fractions keep their local timing.
@@ -2119,6 +2124,7 @@ fn render_picture(
                 .starting_at(layer.source_time)
                 .scaled_to(decode_width, decode_height)
                 .at_rate(decode_rate)
+                .evened(request.happy_one)
                 .in_range(ranges.get(&layer.clip).copied())
                 .deep(deep);
 
@@ -3641,6 +3647,7 @@ pub fn preview_plan(
         color_range: concat_media::ColorRange::Limited,
         color_space,
         hdr: false,
+        happy_one: false,
         effect_time_offset: 0.0,
         canvas,
         clips: Vec::new(),
@@ -4976,6 +4983,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![footage.clone()],
             resume: None,
@@ -5065,6 +5073,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
             resume: None,
@@ -5148,6 +5157,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
             resume: None,
@@ -5237,6 +5247,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![footage],
             resume: None,
@@ -5341,6 +5352,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![footage.clone(), sound.clone()],
             resume: None,
@@ -5535,6 +5547,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![clip],
             resume: None,
@@ -5651,6 +5664,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: vec![clip],
             resume: None,
@@ -6050,6 +6064,7 @@ mod tests {
             color_range: concat_media::ColorRange::Limited,
             color_space: ColorSpace::Sdr,
             hdr: false,
+            happy_one: false,
             effect_time_offset: 0.0,
             clips: pictures.into_iter().chain([sound]).collect(),
             resume: None,

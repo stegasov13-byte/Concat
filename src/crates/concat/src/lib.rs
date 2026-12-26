@@ -1342,6 +1342,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_lanes_resized(on_lanes!(|state, width: f32| {
         state.handle(Msg::Timeline(TimelineMsg::Resized(width)));
     }));
+    editor.on_lanes_taller(on_lanes!(|state, factor: f32| {
+        state.handle(Msg::Timeline(TimelineMsg::Taller(factor)));
+    }));
 
     // ── lanes ──
     editor.on_track_flag_changed(on_window!(
@@ -2401,6 +2404,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_export_ten_bit_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Export(ExportMsg::TenBitChanged(on)));
+    }));
+    app.on_export_happy_one_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Export(ExportMsg::HappyOneChanged(on)));
     }));
     app.on_export_bitrate_changed(on_window!(|state, mbps: f32| {
         state.handle(Msg::Export(ExportMsg::BitrateChanged(mbps)));

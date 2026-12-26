@@ -1,10 +1,10 @@
 use objc2::rc::autoreleasepool;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{available, sel};
-use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo};
+use objc2_foundation::{NSOperatingSystemVersion, NSProcessInfo, NSString};
 use objc2_metal::{
-    MTLArgumentBuffersTier, MTLCounterSamplingPoint, MTLDevice, MTLFeatureSet, MTLGPUFamily,
-    MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion, MTLPixelFormat,
+    MTLArgumentBuffersTier, MTLCompileOptions, MTLCounterSamplingPoint, MTLDevice, MTLFeatureSet, MTLGPUFamily,
+    MTLIndirectAccelerationStructureInstanceDescriptor, MTLLanguageVersion, MTLLibrary, MTLPixelFormat,
     MTLReadWriteTextureTier,
 };
 use wgt::{AstcBlock, AstcChannel};
@@ -17,6 +17,27 @@ use std::sync::OnceLock;
 use crate::metal::QueueShared;
 
 use super::{OsFeatures, TimestampQuerySupport};
+
+/// Whether the device's own compiler takes shaders in `version`; Concat's.
+fn compiles_msl(device: &ProtocolObject<dyn MTLDevice>, version: MTLLanguageVersion) -> bool {
+    let options = MTLCompileOptions::new();
+    options.setLanguageVersion(version);
+    let source = NSString::from_str(
+        "#include <metal_stdlib>\nusing namespace metal;\nkernel void probe(device float *out [[buffer(0)]], uint at [[thread_position_in_grid]]) { out[at] = 1.0; }\n",
+    );
+    let Ok(library) = device.newLibraryWithSource_options_error(&source, Some(&options)) else {
+        return false;
+    };
+    // The language is lowered to the card's own code only when a pipeline
+    // is made, which is where an old driver refuses it.
+    library
+        .newFunctionWithName(&NSString::from_str("probe"))
+        .is_some_and(|probe| {
+            device
+                .newComputePipelineStateWithFunction_error(&probe)
+                .is_ok()
+        })
+}
 
 /// Check if a device's class has a given method in its method table.
 ///
@@ -729,6 +750,20 @@ impl super::CapabilitiesQuery {
         } else {
             MTLLanguageVersion::Version1_0
         };
+        // Concat: an old card on a macOS newer than its driver has a
+        // compiler older than the system's, which refuses the system's
+        // language version and every shader with it. Asked once, with the
+        // smallest shader there is; refused, the card is driven as macOS
+        // 10.15 drove it.
+        let msl_version = if msl_version > MTLLanguageVersion::Version2_2
+            && !compiles_msl(device, msl_version)
+        {
+            log::warn!("Metal: the driver refuses {msl_version:?}; using 2.2");
+            MTLLanguageVersion::Version2_2
+        } else {
+            msl_version
+        };
+        let mesh_shaders = mesh_shaders && msl_version >= MTLLanguageVersion::Version3_0;
 
         Self {
             msl_version,

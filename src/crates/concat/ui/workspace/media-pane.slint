@@ -444,6 +444,10 @@ export component MediaCard inherits Rectangle {
         : root.item.kind == MediaKind.image ? Glyph.image
         : Glyph.film;
 
+    /// The file is being wound through on its own tile, and the card is not
+    /// to be picked up.
+    property <bool> winding;
+
     /// modifier state at the moment of the press — `clicked` does not carry it
     property <bool> toggle;
     property <bool> range;
@@ -455,6 +459,7 @@ export component MediaCard inherits Rectangle {
     drag := DragArea {
         // Copy, not move: the bin keeps the file. A DragArea whose data is
         // empty never starts a drag, which is the whole of the opt-out.
+        enabled: !root.winding;
         data: Payload.of("media:\{root.item.id}");
         // The chip under the cursor. Same payload as the data, so what is
         // drawn and what would be dropped cannot come apart.
@@ -618,6 +623,47 @@ export component MediaCard inherits Rectangle {
                     width: 2px;
                     height: parent.height;
                     background: Theme.accent;
+                }
+                // The foot of the tile that is on the monitor winds it: a
+                // press goes there and a drag runs through the file, so the
+                // right one is found without leaving the bin.
+                if SourcePreview.row == root.item.id
+                    && root.item.kind != MediaKind.image && SourcePreview.duration > 0: Rectangle {
+                    x: 0;
+                    y: parent.height - self.height;
+                    width: parent.width;
+                    height: 18px;
+
+                    Rectangle {
+                        x: 0;
+                        y: parent.height - self.height;
+                        width: parent.width;
+                        height: wind.has-hover || wind.pressed ? 6px : 3px;
+                        background: Theme.scrim;
+
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * Math.clamp(SourcePreview.progress, 0, 1);
+                            background: Theme.accent;
+                        }
+                    }
+
+                    wind := TouchArea {
+                        mouse-cursor: ew-resize;
+                        changed pressed => { root.winding = self.pressed; }
+                        function go() {
+                            SourcePreview.seek(SourcePreview.duration
+                                * Math.clamp(self.mouse-x / self.width, 0, 1));
+                        }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down
+                                && event.button == PointerEventButton.left) {
+                                root.winding = true;
+                                self.go();
+                            }
+                        }
+                        moved => { self.go(); }
+                    }
                 }
                 if SourcePreview.row == root.item.id && root.item.kind == MediaKind.audio: Rectangle {
                     x: (parent.width - self.width) / 2;

@@ -35,6 +35,7 @@ use ffmpeg_the_third::format::{self, Pixel};
 use ffmpeg_the_third::util::frame::video::Video;
 
 use crate::error::{Error, Result};
+use crate::even::Even;
 use crate::feed;
 use crate::ffi;
 use crate::hardware::{self, Device, HwDevice, HwPolicy, Seat};
@@ -193,6 +194,10 @@ pub struct DecodeOptions {
     /// pre-chain runs, since those are FFmpeg filters on eight bits. See
     /// [`Frame::signal`].
     pub deep: bool,
+    /// Put the stamps of steady footage that is stamped unevenly back on
+    /// the instants its frames were made for, so a paced read shows each
+    /// once rather than every other one twice. See [`crate::even`].
+    pub even: bool,
 }
 
 impl DecodeOptions {
@@ -274,6 +279,12 @@ impl DecodeOptions {
     /// Keeps a wide or HDR source deep; see [`DecodeOptions::deep`].
     pub fn deep(mut self, deep: bool) -> Self {
         self.deep = deep;
+        self
+    }
+
+    /// Evens out unevenly stamped footage; see [`DecodeOptions::even`].
+    pub fn evened(mut self, even: bool) -> Self {
+        self.even = even;
         self
     }
 
@@ -654,6 +665,9 @@ pub struct Decoder {
     /// taken off and every seek has it put back, so the file reads from
     /// its own first frame, in step with its sound. See `ffi::origin`.
     start: Rational,
+    /// The steady rate behind the stream's uneven stamps, where it was
+    /// asked for and there is one; see [`crate::even`].
+    even: Option<Even>,
     decoder: decoder::Video,
     rotation: i64,
     options: DecodeOptions,
@@ -729,6 +743,17 @@ impl Decoder {
         let stream_index = stream.index();
         let time_base = stream.time_base();
         let start = ffi::origin(&input);
+        let even = options
+            .even
+            .then(|| Even::of(&ffi::index_stamps(&stream)))
+            .flatten();
+        if let Some(even) = even {
+            log::info!(
+                "{}: its frames are {} a second, stamped unevenly; read evenly",
+                path.display(),
+                even.rate().as_f64()
+            );
+        }
         let rotation = ffi::rotation(&stream);
         // Wide pixels are shown square: see `ffi::sample_aspect`.
         let aspect = ffi::sample_aspect(&stream);
@@ -909,6 +934,7 @@ impl Decoder {
             stream: stream_index,
             time_base,
             start,
+            even,
             decoder,
             rotation,
             options: options.clone(),
@@ -1312,6 +1338,7 @@ impl Decoder {
                     .timestamp()
                     .and_then(|ticks| ffi::seconds(ticks, self.time_base))
                     .map(|pts| pts - self.start)
+                    .map(|pts| self.even.map_or(pts, |even| even.settle(pts)))
             };
             let mut pts = stamp(&frame);
             // The first picture after a seek is the keyframe it landed on.
@@ -2277,6 +2304,35 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 48 frames of 24 a second stamped on a clock of 60, each numbered by
+    /// its grey: read on the clock every other one is lost and its
+    /// neighbour shown twice; read evenly each is shown once.
+    #[test]
+    fn an_evened_read_shows_every_frame_of_uneven_footage_once() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/uneven-24-on-60.mp4");
+        let read = |even: bool, from: Rational| {
+            let options = DecodeOptions::default()
+                .starting_at(from)
+                .at_rate(FrameRate::new(Rational::from_int(24)))
+                .evened(even);
+            let mut decoder = Decoder::open(path, &options).expect("opens");
+            let mut seen = Vec::new();
+            while let Some(frame) = decoder.next_frame().expect("decodes") {
+                seen.push((i64::from(frame.pixel(32, 32).expect("a pixel")[0]) + 2) / 5);
+            }
+            seen
+        };
+        let repeats = |seen: &[i64]| seen.windows(2).filter(|two| two[0] == two[1]).count();
+        assert!(repeats(&read(false, Rational::ZERO)) > 15, "the fault");
+        // The last picture may be held a frame longer: the container's own
+        // word for how long it lasts, on its uneven clock.
+        let evened = read(true, Rational::ZERO);
+        assert_eq!(evened[..48], (0..48).collect::<Vec<_>>());
+        assert!(evened[48..].iter().all(|frame| *frame == 47) && evened.len() <= 49);
+        let later = read(true, Rational::new(30, 24));
+        assert_eq!(later[..18], (30..48).collect::<Vec<_>>(), "from a cut");
     }
 
     /// Matroska stamps frames in whole milliseconds, so most 30 fps frames
