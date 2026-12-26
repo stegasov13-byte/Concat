@@ -16,3 +16,8 @@
 # in Cargo.toml for what it is and why it is quick.
 [alias]
 dev = "run --bin concat --profile quick"
+
+# The window's generated code nests deeper than rustc's own stack goes: the
+# compiler ends in a segmentation fault without this.
+[env]
+RUST_MIN_STACK = "67108864"
