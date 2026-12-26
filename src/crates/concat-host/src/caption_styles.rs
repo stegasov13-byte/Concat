@@ -74,6 +74,10 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("../caption-styles/concat.flash/caption.toml"),
     include_str!("../caption-styles/concat.box/caption.toml"),
     include_str!("../caption-styles/concat.subtle/caption.toml"),
+    include_str!("../caption-styles/tarvelo.line/caption.toml"),
+    include_str!("../caption-styles/tarvelo.bar/caption.toml"),
+    include_str!("../caption-styles/tarvelo.overlay/caption.toml"),
+    include_str!("../caption-styles/tarvelo.stack/caption.toml"),
 ];
 
 /// One caption style, ready to place captions in.
@@ -260,6 +264,74 @@ impl CaptionPackage {
         package.folder = Some(folder.to_path_buf());
         Ok(package)
     }
+}
+
+/// The author of the styles made in this app.
+pub const OWN_AUTHOR: &str = "my";
+
+/// `source` as the text of a style whose id is `id`, which loads.
+fn under_id(source: &str, id: &str) -> Result<String, PackageError> {
+    let fail = |message: String| PackageError { id: None, message };
+    let mut table: toml::Table = toml::from_str(source).map_err(|error| fail(error.to_string()))?;
+    let meta = table
+        .entry("caption")
+        .or_insert_with(|| toml::Table::new().into())
+        .as_table_mut()
+        .ok_or_else(|| fail("`caption` is not a table".to_owned()))?;
+    meta.insert("id".to_owned(), id.into());
+    meta.remove("name_key");
+    let text = toml::to_string(&table).map_err(|error| fail(error.to_string()))?;
+    CaptionPackage::parse(&text, false)?;
+    Ok(text)
+}
+
+/// Whether [`install`] would take `source`, and what is wrong if not.
+pub fn check(source: &str) -> Result<(), PackageError> {
+    under_id(source, &format!("{OWN_AUTHOR}.style")).map(drop)
+}
+
+/// Installs the style `source` describes under `dirs`: in the place of
+/// `replaces`, one of the user's own, or as a new one, whatever id it gives
+/// itself. Returns it as it is read back.
+pub fn install(
+    dirs: &AppDirs,
+    source: &str,
+    replaces: Option<&str>,
+) -> Result<CaptionPackage, PackageError> {
+    let fail = |message: String| PackageError { id: None, message };
+    let dir = dirs.caption_styles();
+    std::fs::create_dir_all(&dir).map_err(|error| fail(error.to_string()))?;
+    let id = match replaces {
+        Some(id) if id.starts_with(&format!("{OWN_AUTHOR}.")) => id.to_owned(),
+        _ => (1..)
+            .map(|number| format!("{OWN_AUTHOR}.style-{number}"))
+            .find(|id| !dir.join(id).exists())
+            .expect("a number is free"),
+    };
+    let text = under_id(source, &id)?;
+    // A new folder each time: the list is read again when the folder it is
+    // in changes, not when a file further down does.
+    let aside = dir.join(format!(".{id}.new"));
+    let folder = dir.join(&id);
+    let put = || {
+        let _ = std::fs::remove_dir_all(&aside);
+        std::fs::create_dir(&aside)?;
+        std::fs::write(aside.join("caption.toml"), &text)?;
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder)?;
+        }
+        std::fs::rename(&aside, &folder)
+    };
+    put().map_err(|error: std::io::Error| fail(error.to_string()))?;
+    CaptionPackage::from_folder(&folder)
+}
+
+/// Takes away `id`, one of the styles made in this app.
+pub fn remove(dirs: &AppDirs, id: &str) -> std::io::Result<()> {
+    if !id.starts_with(&format!("{OWN_AUTHOR}.")) || id.contains(['/', '\\']) {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(dirs.caption_styles().join(id))
 }
 
 /// Why a package was not loaded.
@@ -634,7 +706,7 @@ mod tests {
     #[test]
     fn every_built_in_loads_and_classic_is_first_and_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 7);
+        assert_eq!(builtins.len(), 11);
         assert_eq!(builtins[0].id, CLASSIC);
         assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
         for package in builtins {
@@ -666,6 +738,34 @@ mod tests {
                 .as_ref()
                 .is_some_and(|l| l.variety.is_some())
         }));
+    }
+
+    #[test]
+    fn a_style_made_here_is_installed_changed_and_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = AppDirs {
+            config: root.path().join("config"),
+            data: root.path().join("data"),
+        };
+        // Whatever it calls itself, it is the user's own.
+        let source = OWN.replace("someone.bold", "concat.classic");
+        let made = install(&dirs, &source, None).unwrap();
+        assert_eq!(made.id, "my.style-1");
+        assert!(find(&dirs, &made.id).is_some());
+        let changed = OWN.replace("en = \"Bold\"", "en = \"Bolder\"");
+        let again = install(&dirs, &changed, Some(&made.id)).unwrap();
+        assert_eq!(
+            (again.id.as_str(), again.name("en")),
+            ("my.style-1", "Bolder")
+        );
+        assert_eq!(find(&dirs, &made.id).unwrap().name("en"), "Bolder");
+        // One that does not load leaves what is there.
+        assert!(install(&dirs, "format = 1", Some(&made.id)).is_err());
+        assert!(find(&dirs, &made.id).is_some());
+        remove(&dirs, &made.id).unwrap();
+        assert!(find(&dirs, &made.id).is_none());
+        let second = install(&dirs, &source, Some("concat.classic")).unwrap();
+        assert_eq!(second.id, "my.style-1");
     }
 
     const OWN: &str = r##"
@@ -782,9 +882,9 @@ order = "shuffle"
         );
         assert_eq!(errors.len(), 1, "{errors:?}");
         let every = all(&dirs);
-        assert_eq!(every.len(), 8);
+        assert_eq!(every.len(), 12);
         assert_eq!(every[0].id, CLASSIC);
-        assert_eq!(every[7].id, "someone.bold");
+        assert_eq!(every[11].id, "someone.bold");
         assert!(find(&dirs, "someone.bold").is_some());
         assert!(find(&dirs, "concat.pop").is_some());
         assert!(find(&dirs, "nobody.none").is_none());
