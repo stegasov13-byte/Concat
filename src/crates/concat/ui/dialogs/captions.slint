@@ -8,6 +8,8 @@ import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
+import { Words } from "scene.slint";
+import { Writing } from "make.slint";
 
 /// One word said on a caption style's card, painted by the engine.
 export struct CaptionCardFrame {
@@ -47,6 +49,112 @@ export global CaptionStyles {
     /// The id of the style picked.
     in property <string> picked-id;
     callback picked(id: string);
+
+    // ── a style of one's own ──
+    /// What it is to be, in words.
+    in property <string> asked;
+    /// The file name of the picture or clip it is to be like, or "".
+    in property <string> sample;
+    /// Claude is at: 0 nothing, 1 a style, 2 the captions' words.
+    in property <int> busy;
+    /// Nobody is signed in to Claude.
+    in property <bool> signed-out;
+    /// The style picked is the person's own.
+    in property <bool> own;
+    callback asked-edited(text: string);
+    callback choose-sample();
+    callback drop-sample();
+    callback make(change: bool);
+    callback from-file();
+    callback remove();
+    callback apply();
+    callback words();
+    callback stop();
+    callback sign-in();
+}
+
+/// A caption style of one's own: described, shown or read from a file.
+component CaptionStyleMaker inherits DialogSection {
+    title: I18n.t("captionMaker.title");
+
+    Words { text: I18n.t("captionMaker.hint"); }
+
+    Writing {
+        value: CaptionStyles.asked;
+        box-height: 84px;
+        enabled: CaptionStyles.busy == 0;
+        edited(text) => { CaptionStyles.asked-edited(text); }
+    }
+
+    if CaptionStyles.sample != "": HorizontalLayout {
+        spacing: 6px;
+        Words {
+            horizontal-stretch: 1;
+            text: CaptionStyles.sample;
+            vertical-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        Button {
+            glyph: Glyph.close;
+            ghost: true;
+            clicked => { CaptionStyles.drop-sample(); }
+        }
+    }
+    if CaptionStyles.sample == "": Button {
+        block: true;
+        glyph: Glyph.image;
+        label: I18n.t("captionMaker.sample");
+        clicked => { CaptionStyles.choose-sample(); }
+    }
+
+    if CaptionStyles.busy == 0: Button {
+        block: true;
+        primary: true;
+        glyph: Glyph.sparkle;
+        label: I18n.t("captionMaker.make");
+        enabled: CaptionStyles.asked != "" || CaptionStyles.sample != "";
+        clicked => { CaptionStyles.make(false); }
+    }
+    if CaptionStyles.busy == 0 && CaptionStyles.own: Button {
+        block: true;
+        glyph: Glyph.sparkle;
+        label: I18n.t("captionMaker.change");
+        enabled: CaptionStyles.asked != "" || CaptionStyles.sample != "";
+        clicked => { CaptionStyles.make(true); }
+    }
+    if CaptionStyles.busy != 0: Words {
+        text: CaptionStyles.busy == 1 ? I18n.t("captionMaker.making") : I18n.t("captionMaker.atWords");
+    }
+    if CaptionStyles.busy != 0: Button {
+        block: true;
+        label: I18n.t("common.cancel");
+        clicked => { CaptionStyles.stop(); }
+    }
+    if CaptionStyles.signed-out: Words {
+        text: I18n.t("scene.signedOut");
+        color: Theme.warn;
+    }
+    if CaptionStyles.signed-out: Button {
+        block: true;
+        label: I18n.t("scene.signIn");
+        clicked => { CaptionStyles.sign-in(); }
+    }
+
+    Button {
+        block: true;
+        ghost: true;
+        glyph: Glyph.import;
+        label: I18n.t("captionMaker.fromFile");
+        clicked => { CaptionStyles.from-file(); }
+    }
+    if CaptionStyles.own: Button {
+        block: true;
+        ghost: true;
+        glyph: Glyph.close;
+        label: I18n.t("captionMaker.remove");
+        clicked => { CaptionStyles.remove(); }
+    }
 }
 
 /// A caption style's card: its picture, its name under it, and an accent
@@ -625,7 +733,24 @@ export component CaptionsForm inherits VerticalLayout {
             title: I18n.t("textPanel.style");
 
             CaptionStyleGrid {}
+
+            // The captions there are: put in the style picked, and their
+            // words gone over.
+            if CaptionList.rows.length > 0: Button {
+                block: true;
+                label: I18n.t("captionMaker.apply");
+                clicked => { CaptionStyles.apply(); }
+            }
+            if CaptionList.rows.length > 0: Button {
+                block: true;
+                glyph: Glyph.sparkle;
+                label: I18n.t("captionMaker.words");
+                enabled: CaptionStyles.busy == 0;
+                clicked => { CaptionStyles.words(); }
+            }
         }
+
+        if !root.data.running: CaptionStyleMaker {}
 
         // How the words heard are cut into captions, a dropdown on its
         // title; a script is cut by its sentences.

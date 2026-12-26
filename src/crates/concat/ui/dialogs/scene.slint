@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button, DialogRow, DialogSection, Field, Modal } from "../primitives/modal.slint";
+import { ResizeBox } from "../primitives/resize-box.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
+import { Select } from "../primitives/select.slint";
+import { PaneScroll } from "../workspace/pane.slint";
+
+/// One number of the scene and its file.
+export struct SceneLinkRow {
+    reference: string,
+    /// The file's name, or which is missing.
+    file: string,
+    sound: bool,
+    missing: bool,
+    /// There, and not in the prompt.
+    unused: bool,
+}
+
+/// The file found for one reference.
+export struct SceneChoiceRow {
+    reference: string,
+    /// Empty when nothing fits.
+    file: string,
+    why: string,
+    sound: bool,
+    sure: bool,
+}
+
+/// One thing wrong in the clip.
+export struct SceneFindingRow {
+    time: string,
+    what: string,
+    serious: bool,
+}
+
+export struct SceneData {
+    open: bool,
+    /// 0 the scene, 1 its files, 2 the check
+    tab: int,
+    busy: bool,
+    picking: bool,
+    reviewing: bool,
+    /// Claude was asked and nobody is signed in to it.
+    signed-out: bool,
+
+    loaded: bool,
+    folder: string,
+    scene-prompt: string,
+    missing: int,
+    ready: bool,
+    models: [string],
+    model: int,
+    duration: string,
+    ratios: [string],
+    ratio: int,
+    resolutions: [string],
+    resolution: int,
+    paid: bool,
+    /// The most credits it may cost.
+    limit: string,
+    /// It takes the place of a clip on the timeline.
+    replaces: bool,
+    links: [SceneLinkRow],
+
+    source: string,
+    prompt: string,
+    name: string,
+    can-pick: bool,
+    can-build: bool,
+    choices: [SceneChoiceRow],
+
+    checked: bool,
+    clip: string,
+    summary: string,
+    findings: [SceneFindingRow],
+}
+
+export component Words inherits Text {
+    color: Theme.fg-muted;
+    font-size: Theme.fs;
+    wrap: word-wrap;
+}
+
+// A row's ground, with a hairline above all but the first.
+export component SceneRow inherits Rectangle {
+    in property <bool> first;
+
+    if !root.first: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    @children
+}
+
+// A Select and a SegmentedControl that show what the scene holds. Theirs
+// is a choice of their own once pressed: the press replaces the binding,
+// and the next scene opened would be shown with the last one's choice - its
+// price among them. So the value is put back after every press and every
+// change.
+export component SceneSelect inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <int> value;
+    in property <string> placeholder;
+    callback chosen(index: int);
+
+    changed value => { control.current = root.value; }
+
+    control := Select {
+        horizontal-stretch: 1;
+        options: root.options;
+        placeholder: root.placeholder;
+        init => { self.current = root.value; }
+        changed(index) => {
+            root.chosen(index);
+            control.current = root.value;
+        }
+    }
+}
+
+export component SceneSegments inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <int> value;
+    in property <bool> tabs;
+    callback chosen(index: int);
+
+    changed value => { control.current = root.value; }
+
+    control := SegmentedControl {
+        options: root.options;
+        tabs: root.tabs;
+        init => { self.current = root.value; }
+        changed(index) => {
+            root.chosen(index);
+            control.current = root.value;
+        }
+    }
+}
+
+// The card a generated clip is made and checked from. It floats, because
+// the clip it checks is on the timeline beside it: a press on a finding
+// takes the playhead there.
+export component SceneDialog inherits Modal {
+    in property <SceneData> data;
+
+    callback tab-changed(index: int);
+    callback choose-scene();
+    callback reload();
+    callback model-changed(index: int);
+    callback duration-edited(text: string);
+    callback ratio-changed(index: int);
+    callback resolution-changed(index: int);
+    callback paid-changed(index: int);
+    callback limit-edited(text: string);
+    callback queue();
+    callback choose-source();
+    callback choose-prompt();
+    callback prompt-edited(text: string);
+    callback name-edited(text: string);
+    callback pick();
+    callback choose-file(row: int);
+    callback build();
+    callback review();
+    callback go-to(row: int);
+    callback cancel();
+    callback sign-in();
+
+    open: root.data.open;
+    title: I18n.t("scene.title");
+    glyph: Glyph.film;
+    surface-width: 540px;
+    surface-height: 640px;
+
+    VerticalLayout {
+        VerticalLayout {
+            padding: 12px;
+            padding-bottom: 6px;
+            SceneSegments {
+                tabs: true;
+                options: [
+                    I18n.t("scene.tabScene"),
+                    I18n.t("scene.tabFiles"),
+                    I18n.t("scene.tabCheck"),
+                ];
+                value: root.data.tab;
+                chosen(index) => { root.tab-changed(index); }
+            }
+        }
+
+        if root.data.signed-out: HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Words {
+                horizontal-stretch: 1;
+                text: I18n.t("scene.signedOut");
+                color: Theme.warn;
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    label: I18n.t("scene.signIn");
+                    clicked => { root.sign-in(); }
+                }
+            }
+        }
+
+        PaneScroll {
+            vertical-stretch: 1;
+
+            // ── the scene ──
+            if root.data.tab == 0: VerticalLayout {
+                DialogSection {
+                    first: true;
+                    ruled: false;
+                    title: I18n.t("scene.folder");
+
+                    Words {
+                        text: root.data.loaded ? root.data.folder : I18n.t("scene.folderHint");
+                        wrap: root.data.loaded ? char-wrap : word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        Button {
+                            glyph: Glyph.folder;
+                            label: I18n.t("scene.openFolder");
+                            clicked => { root.choose-scene(); }
+                        }
+                        if root.data.loaded: Button {
+                            glyph: Glyph.reset;
+                            label: I18n.t("scene.reload");
+                            clicked => { root.reload(); }
+                        }
+                    }
+                }
+
+                if root.data.loaded: DialogSection {
+                    title: I18n.t("scene.generation");
+
+                    DialogRow {
+                        label: I18n.t("common.model");
+                        SceneSelect {
+                            options: root.data.models;
+                            value: root.data.model;
+                            placeholder: I18n.t("scene.chooseModel");
+                            chosen(index) => { root.model-changed(index); }
+                        }
+                    }
+                    DialogRow {
+                        label: I18n.t("scene.seconds");
+                        Field {
+                            value: root.data.duration;
+                            technical: true;
+                            max-length: 3;
+                            edited(text) => { root.duration-edited(text); }
+                        }
+                    }
+                    DialogRow {
+                        label: I18n.t("scene.ratio");
+                        SceneSelect {
+                            options: root.data.ratios;
+                            value: root.data.ratio;
+                            chosen(index) => { root.ratio-changed(index); }
+                        }
+                        SceneSelect {
+                            options: root.data.resolutions;
+                            value: root.data.resolution;
+                            chosen(index) => { root.resolution-changed(index); }
+                        }
+                    }
+                    DialogRow {
+                        label: I18n.t("scene.price");
+                        SceneSegments {
+                            options: [I18n.t("scene.freeOnly"), I18n.t("scene.paidToo")];
+                            value: root.data.paid ? 1 : 0;
+                            chosen(index) => { root.paid-changed(index); }
+                        }
+                    }
+                    if root.data.paid: DialogRow {
+                        label: I18n.t("scene.limit");
+                        Field {
+                            value: root.data.limit;
+                            technical: true;
+                            max-length: 5;
+                            edited(text) => { root.limit-edited(text); }
+                        }
+                    }
+                    Words {
+                        text: root.data.paid ? I18n.t("scene.paidNote") : I18n.t("scene.freeNote");
+                        color: root.data.paid ? Theme.warn : Theme.fg-dim;
+                        font-size: Theme.fs-sm;
+                    }
+                }
+
+                if root.data.loaded: DialogSection {
+                    title: I18n.t("scene.files");
+
+                    Words {
+                        text: root.data.missing > 0
+                            ? I18n.t1("scene.missingCount", "" + root.data.missing)
+                            : root.data.ready ? I18n.t("scene.ready")
+                            : I18n.t("scene.chooseModelAndLength");
+                        color: root.data.missing > 0 ? Theme.danger
+                            : root.data.ready ? Theme.green : Theme.warn;
+                    }
+                    if root.data.replaces: Words { text: I18n.t("scene.replacesNote"); }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            primary: true;
+                            label: I18n.t("scene.toQueue");
+                            enabled: root.data.ready;
+                            clicked => { root.queue(); }
+                        }
+                    }
+                    VerticalLayout {
+                        for link[index] in root.data.links: SceneRow {
+                            first: index == 0;
+                            height: 28px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text {
+                                    width: 78px;
+                                    text: link.reference;
+                                    color: Theme.fg;
+                                    font-family: Theme.font-technical;
+                                    font-size: Theme.fs-sm;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        glyph: link.missing ? Glyph.close
+                                            : link.sound ? Glyph.music : Glyph.image;
+                                        size: 13px;
+                                        tint: link.missing ? Theme.danger : Theme.fg-muted;
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: link.file;
+                                    color: link.missing ? Theme.danger : Theme.fg-muted;
+                                    font-size: Theme.fs;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if link.unused: Text {
+                                    text: I18n.t("scene.notInPrompt");
+                                    color: Theme.warn;
+                                    font-size: Theme.fs-sm;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.data.loaded: DialogSection {
+                    title: I18n.t("scene.prompt");
+                    Words { text: root.data.scene-prompt; }
+                }
+            }
+
+            // ── its files ──
+            if root.data.tab == 1: VerticalLayout {
+                DialogSection {
+                    first: true;
+                    ruled: false;
+                    title: I18n.t("scene.lookIn");
+
+                    if root.data.source != "": Words {
+                        text: root.data.source;
+                        wrap: char-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            glyph: Glyph.folder;
+                            label: I18n.t("scene.chooseSource");
+                            clicked => { root.choose-source(); }
+                        }
+                    }
+                }
+
+                DialogSection {
+                    title: I18n.t("scene.prompt");
+
+                    box := ResizeBox {
+                        box-height: 120px;
+                        content-height: words.preferred-height;
+                        focused: words.has-focus;
+
+                        words := TextInput {
+                            x: 0;
+                            y: box.pad-y;
+                            width: parent.width;
+                            height: Math.max(self.preferred-height, box.view-height);
+                            color: Theme.fg;
+                            font-size: Theme.fs;
+                            single-line: false;
+                            wrap: word-wrap;
+                            selection-background-color: Theme.accent;
+                            selection-foreground-color: Theme.on-accent;
+
+                            // Typing breaks a binding on `text`, so it is
+                            // set when the prompt changes from outside.
+                            property <string> given: root.data.prompt;
+                            init => { self.text = self.given; }
+                            changed given => {
+                                if (self.text != self.given) {
+                                    self.text = self.given;
+                                }
+                            }
+                            edited => { root.prompt-edited(self.text); }
+                            cursor-position-changed(at) => {
+                                box.reveal(at.y, self.font-size * 1.4);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        Button {
+                            label: I18n.t("scene.promptFromFile");
+                            clicked => { root.choose-prompt(); }
+                        }
+                        if !root.data.picking: Button {
+                            primary: true;
+                            glyph: Glyph.sparkle;
+                            label: I18n.t("scene.pick");
+                            enabled: root.data.can-pick && !root.data.busy;
+                            clicked => { root.pick(); }
+                        }
+                        if root.data.picking: Button {
+                            label: I18n.t("common.cancel");
+                            clicked => { root.cancel(); }
+                        }
+                    }
+                    if root.data.picking: Words { text: I18n.t("scene.picking"); }
+                }
+
+                if root.data.choices.length > 0: DialogSection {
+                    title: I18n.t("scene.found");
+
+                    VerticalLayout {
+                        for choice[index] in root.data.choices: SceneRow {
+                            first: index == 0;
+                            HorizontalLayout {
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    width: 78px;
+                                    spacing: 2px;
+                                    Text {
+                                        text: choice.reference;
+                                        color: Theme.fg;
+                                        font-family: Theme.font-technical;
+                                        font-size: Theme.fs-sm;
+                                    }
+                                    Text {
+                                        text: choice.file == "" ? I18n.t("scene.noFile")
+                                            : choice.sure ? I18n.t("scene.sure")
+                                            : I18n.t("scene.unsure");
+                                        color: choice.file == "" ? Theme.danger
+                                            : choice.sure ? Theme.green : Theme.warn;
+                                        font-size: Theme.fs-sm;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    if choice.file != "": Text {
+                                        text: choice.file;
+                                        color: Theme.fg;
+                                        font-size: Theme.fs;
+                                        wrap: char-wrap;
+                                    }
+                                    Words {
+                                        text: choice.why;
+                                        font-size: Theme.fs-sm;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        label: I18n.t("scene.otherFile");
+                                        clicked => { root.choose-file(index); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    DialogRow {
+                        label: I18n.t("common.name");
+                        Field {
+                            value: root.data.name;
+                            edited(text) => { root.name-edited(text); }
+                        }
+                        Button {
+                            primary: true;
+                            label: I18n.t("scene.build");
+                            enabled: root.data.can-build && !root.data.busy;
+                            clicked => { root.build(); }
+                        }
+                    }
+                    Words {
+                        text: I18n.t("scene.copiesNote");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-sm;
+                    }
+                }
+            }
+
+            // ── the check ──
+            if root.data.tab == 2: VerticalLayout {
+                DialogSection {
+                    first: true;
+                    ruled: false;
+                    title: I18n.t("scene.tabCheck");
+
+                    Words {
+                        text: root.data.loaded ? I18n.t("scene.checkHint")
+                            : I18n.t("scene.checkNeedsScene");
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        if !root.data.reviewing: Button {
+                            primary: true;
+                            glyph: Glyph.eye;
+                            label: I18n.t("scene.check");
+                            enabled: root.data.loaded && !root.data.busy;
+                            clicked => { root.review(); }
+                        }
+                        if root.data.reviewing: Button {
+                            label: I18n.t("common.cancel");
+                            clicked => { root.cancel(); }
+                        }
+                    }
+                    if root.data.reviewing: Words { text: I18n.t("scene.checking"); }
+                }
+
+                if root.data.checked: DialogSection {
+                    title: I18n.t("scene.result");
+
+                    Words {
+                        text: root.data.clip;
+                        font-size: Theme.fs-sm;
+                        wrap: char-wrap;
+                    }
+                    Words {
+                        text: root.data.summary;
+                        color: Theme.fg;
+                    }
+                    if root.data.findings.length == 0: Words {
+                        text: I18n.t("scene.clean");
+                        color: Theme.green;
+                    }
+                    VerticalLayout {
+                        for finding[index] in root.data.findings: SceneRow {
+                            first: index == 0;
+                            background: press.has-hover ? Theme.field : Colors.transparent;
+
+                            press := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.go-to(index); }
+
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        width: 70px;
+                                        spacing: 2px;
+                                        Text {
+                                            text: finding.time;
+                                            color: Theme.fg;
+                                            font-family: Theme.font-technical;
+                                            font-size: Theme.fs;
+                                        }
+                                        Text {
+                                            text: finding.serious ? I18n.t("scene.serious")
+                                                : I18n.t("scene.detail");
+                                            color: finding.serious ? Theme.danger : Theme.warn;
+                                            font-size: Theme.fs-sm;
+                                        }
+                                    }
+                                    Words {
+                                        horizontal-stretch: 1;
+                                        text: finding.what;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Words {
+                        text: I18n.t("scene.checkLimits");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-sm;
+                    }
+                }
+            }
+        }
+    }
+}
