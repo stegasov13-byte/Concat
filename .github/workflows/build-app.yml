@@ -279,13 +279,31 @@ jobs:
       # The build is cached by the script and by the versions of the
       # libraries it links, so a Homebrew update rebuilds it rather than
       # leaving it pointing at a library that is gone.
+      # Homebrew makes no more binaries for Intel Macs, so the codecs are
+      # built here and kept: see the script.
+      - name: Codec libraries (cached)
+        id: codecs-kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/vendor/codecs
+          key: codecs-${{ matrix.arch }}-${{ hashFiles('src/scripts/codecs-intel-mac.sh') }}
       - name: Codec libraries (macOS)
+        if: steps.codecs-kept.outputs.cache-hit != 'true'
+        timeout-minutes: 45
+        run: src/scripts/codecs-intel-mac.sh "$PWD/src/vendor/codecs"
+      - name: Codec libraries (save)
+        if: steps.codecs-kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/vendor/codecs
+          key: ${{ steps.codecs-kept.outputs.cache-primary-key }}
+      - name: Codec libraries (found)
         id: codecs
-        if: matrix.platform == 'macos'
         run: |
           set -euo pipefail
-          brew install cmake dylibbundler pkgconf nasm libvpx svt-av1 opus dav1d
-          echo "versions=$(brew list --versions libvpx svt-av1 opus dav1d | shasum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "$PWD/src/vendor/codecs/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$PWD/src/vendor/codecs/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "versions=$(shasum src/scripts/codecs-intel-mac.sh | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: FFmpeg for macOS (cached)
         id: ffmpeg-macos
         if: matrix.platform == 'macos'
