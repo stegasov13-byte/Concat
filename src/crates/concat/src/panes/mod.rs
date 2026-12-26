@@ -16,11 +16,13 @@
 
 pub mod captions;
 pub mod export;
+pub mod make;
 pub mod media_bin;
 pub mod monitor;
 pub mod pace;
 pub mod project;
 pub mod relink;
+pub mod scene;
 pub mod server_edit;
 pub mod settings;
 pub mod sounds;
@@ -42,6 +44,10 @@ pub enum Msg {
     Speech(speech::SpeechMsg),
     /// To the missing media dialog.
     Relink(relink::RelinkMsg),
+    /// To the Create card.
+    Make(make::MakeMsg),
+    /// To the scene card.
+    Scene(scene::SceneMsg),
     /// To the project sheet.
     Project(project::ProjectMsg),
     /// To the launch screen's form.
@@ -87,7 +93,7 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Export(ExportMsg::Progress { .. })
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))
-        | Msg::Settings(SettingsMsg::ModelProgress { .. } | SettingsMsg::InstallProgress { .. }) => {
+        | Msg::Settings(SettingsMsg::ModelProgress { .. }) => {
             return None;
         }
         // A wheel tick that zooms by nothing - a trackpad's idle events -

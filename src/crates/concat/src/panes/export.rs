@@ -62,7 +62,10 @@ pub enum ExportMsg {
     /// nothing when it could not be read.
     Checked {
         written: String,
-        found: Option<concat_media::even::Smoothness>,
+        /// None when it was not looked at for that.
+        found: Option<Result<concat_media::even::Smoothness, ()>>,
+        /// Why it cannot be read through, when it cannot.
+        broken: Option<String>,
         /// What each copy came out as, a line each.
         copies: Vec<String>,
     },
@@ -245,8 +248,19 @@ impl ExportPane {
             ExportMsg::Checked {
                 written,
                 found,
+                broken,
                 copies,
             } => {
+                if let Some(why) = &broken {
+                    let said = tf("export.broken", &[why]);
+                    studio.notify(&said, true);
+                    if self.phase == ExportPhase::Done && self.written == written {
+                        self.message = said;
+                    }
+                    return;
+                }
+                let Some(found) = found else { return };
+                let found = found.ok();
                 let said = match found {
                     None => tf("happyOne.unchecked", &[]),
                     Some(found) if found.is_smooth() => t("happyOne.smooth"),
@@ -334,28 +348,32 @@ impl ExportPane {
                 self.written = written.clone();
                 studio.notify(&t("export.exportFinished"), false);
                 let making = std::mem::take(&mut self.making);
-                if self.happy_one || !making.is_empty() {
+                let even = self.happy_one || !making.is_empty();
+                if even {
                     self.message = t("happyOne.checking");
-                    let checked = std::thread::Builder::new()
-                        .name("concat check".to_owned())
-                        .spawn(move || {
-                            let path = std::path::Path::new(&written);
-                            let found = concat_media::even::check(path)
-                                .inspect_err(|error| log::warn!("export: not checked: {error}"))
-                                .ok();
-                            let copies = report(path, &making);
-                            on_ui(move |studio, _, _| {
-                                studio.handle(Msg::Export(ExportMsg::Checked {
-                                    written,
-                                    found,
-                                    copies,
-                                }));
-                            });
+                }
+                let checked = std::thread::Builder::new()
+                    .name("concat check".to_owned())
+                    .spawn(move || {
+                        let path = std::path::Path::new(&written);
+                        let broken = concat_host::dreamina::opens(path).err();
+                        let found = even.then(|| {
+                            concat_media::even::check(path)
+                                .map_err(|error| log::warn!("export: not checked: {error}"))
                         });
-                    if let Err(error) = checked {
-                        log::warn!("export: no thread to check the file: {error}");
-                        self.message.clear();
-                    }
+                        let copies = report(path, &making);
+                        on_ui(move |studio, _, _| {
+                            studio.handle(Msg::Export(ExportMsg::Checked {
+                                written,
+                                found,
+                                broken,
+                                copies,
+                            }));
+                        });
+                    });
+                if let Err(error) = checked {
+                    log::warn!("export: no thread to check the file: {error}");
+                    self.message.clear();
                 }
             }
             // Cancelled: nothing to say. Asked for through the sheet, it
