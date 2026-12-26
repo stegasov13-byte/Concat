@@ -852,10 +852,6 @@ pub struct Models {
     pub voice_styles: Rc<VecModel<crate::ui::VoiceCardData>>,
     pub transcribers: Rc<VecModel<ModelData>>,
     pub voices: Rc<VecModel<ModelData>>,
-    /// The Version page's releases, and beside each its day or that it
-    /// is this one.
-    pub versions: Rc<VecModel<SharedString>>,
-    pub version_details: Rc<VecModel<SharedString>>,
     pub seats: Rc<VecModel<SeatBox>>,
     pub dividers: Rc<VecModel<DockDivider>>,
     pub recents: Rc<VecModel<RecentProjectData>>,
@@ -939,8 +935,6 @@ impl Models {
             voice_styles: Rc::new(VecModel::default()),
             transcribers: Rc::new(VecModel::default()),
             voices: Rc::new(VecModel::default()),
-            versions: Rc::new(VecModel::default()),
-            version_details: Rc::new(VecModel::default()),
             seats: Rc::new(VecModel::default()),
             dividers: Rc::new(VecModel::default()),
             recents: Rc::new(VecModel::default()),
@@ -1028,6 +1022,9 @@ same_with_models! {
     same_export: crate::ui::ExportData => resolutions, rates, rate_details;
     same_settings: crate::ui::SettingsData => shortcuts;
     same_relink: crate::ui::RelinkData => items;
+    same_make: crate::ui::MakeData => chat, photo_models, photo_ratios, photo_sizes, voices,
+        account_names, accounts, jobs, cards, pictures, clip_models, clip_sizes;
+    same_scene: crate::ui::SceneData => models, ratios, resolutions, links, choices, findings;
     same_start: crate::ui::StartData => rate_options;
     same_captions: crate::ui::CaptionsSheetData => sources;
 }
@@ -1125,6 +1122,8 @@ pub struct Studio {
     pub export: crate::panes::export::ExportPane,
     pub settings: crate::panes::settings::SettingsPane,
     pub relink: crate::panes::relink::RelinkPane,
+    pub make: crate::panes::make::MakePane,
+    pub scene: crate::panes::scene::ScenePane,
     /// The notice that part of the project cannot be shown, held back while
     /// the relink dialog the same open raised is up; raised when it closes.
     pub unread_pending: Option<String>,
@@ -2996,6 +2995,8 @@ impl Studio {
             export: Default::default(),
             settings: crate::panes::settings::SettingsPane::default(),
             relink: crate::panes::relink::RelinkPane::default(),
+            make: crate::panes::make::MakePane::open(&host.dirs),
+            scene: crate::panes::scene::ScenePane::default(),
             unread_pending: None,
             confirm: None,
             transition_selected: None,
