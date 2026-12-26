@@ -414,6 +414,7 @@ fn an_ordinary_project_exports_at_speed() {
         color_range: concat_media::ColorRange::Limited,
         hdr: false,
         happy_one: false,
+        copies: Vec::new(),
     };
     let request = export::request(&studio.session, &spec, title_clips);
     let begun = std::time::Instant::now();

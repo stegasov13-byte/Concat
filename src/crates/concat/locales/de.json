@@ -1270,5 +1270,9 @@
   "happyOne.checking": "Prüfe auf doppelte Bilder …",
   "happyOne.smooth": "Flüssig: keine doppelten Bilder",
   "happyOne.repeats": "{0} von {1} Bildern sind doppelt",
-  "happyOne.unchecked": "Die Datei konnte nicht auf doppelte Bilder geprüft werden"
+  "happyOne.unchecked": "Die Datei konnte nicht auf doppelte Bilder geprüft werden",
+  "unique.make": "Einzigartige Kopien",
+  "unique.copies": "Kopien",
+  "unique.making": "Kopien werden erstellt",
+  "unique.copy": "{0}: Tempo {1}×, Größe {2}×, {3} s → {4} s, Hash {5} → {6}. {7}"
 }

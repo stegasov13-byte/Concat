@@ -934,6 +934,7 @@ impl Api {
             color_range,
             hdr,
             happy_one: spec.happy_one.unwrap_or(true),
+            copies: Vec::new(),
         };
 
         let project_path = session.path().to_owned();

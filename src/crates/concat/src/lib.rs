@@ -2408,6 +2408,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_export_happy_one_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Export(ExportMsg::HappyOneChanged(on)));
     }));
+    app.on_export_unique_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Export(ExportMsg::UniqueChanged(on)));
+    }));
+    app.on_export_copies_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Export(ExportMsg::CopiesChanged(index)));
+    }));
     app.on_export_bitrate_changed(on_window!(|state, mbps: f32| {
         state.handle(Msg::Export(ExportMsg::BitrateChanged(mbps)));
     }));

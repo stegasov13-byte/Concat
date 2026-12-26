@@ -57,6 +57,9 @@ pub struct Order {
     /// See [`ExportSpec`].
     #[serde(default)]
     pub happy_one: bool,
+    /// See [`ExportSpec`].
+    #[serde(default)]
+    pub copies: Vec<crate::unique::Copy>,
     /// The export's frame.
     pub width: u32,
     /// The export's frame.
@@ -104,11 +107,12 @@ impl Step {
 }
 
 /// Every stage the window says in its own words.
-const STAGES: [&str; 4] = [
+const STAGES: [&str; 5] = [
     "rendering",
     concat_export::RENDERING_IN_SOFTWARE,
     "mixing audio",
     "muxing",
+    crate::unique::COPYING,
 ];
 
 impl Order {
@@ -137,6 +141,7 @@ impl Order {
             color_range: spec.color_range.name().to_owned(),
             hdr: spec.hdr,
             happy_one: spec.happy_one,
+            copies: spec.copies.clone(),
             width,
             height,
             rate_num,
@@ -175,6 +180,7 @@ impl Order {
                 .ok_or_else(|| format!("unknown colour range {:?}", self.color_range))?,
             hdr: self.hdr,
             happy_one: self.happy_one,
+            copies: self.copies.clone(),
         })
     }
 }
@@ -272,7 +278,9 @@ fn render(
     request.height = order.height;
     request.rate_num = order.rate_num;
     request.rate_den = order.rate_den;
-    crate::export::run_on(&request, None, cancel, progress)
+    let written = crate::export::run_on(&request, None, cancel, &mut *progress)?;
+    crate::unique::make(&request, &written, &spec.copies, || None, cancel, progress)?;
+    Ok(written)
 }
 
 /// Loads the imported packages in `dir` that the window holds, `kept`,
@@ -407,6 +415,7 @@ mod tests {
             color_range: ColorRange::parse("limited").expect("a range"),
             hdr: false,
             happy_one: false,
+            copies: Vec::new(),
         };
         let order = Order::new(
             &concat_doc::Document::new(),
@@ -452,6 +461,7 @@ mod tests {
             color_range: ColorRange::Full,
             hdr: true,
             happy_one: false,
+            copies: Vec::new(),
         };
         let order = Order::new(
             &concat_doc::Document::new(),

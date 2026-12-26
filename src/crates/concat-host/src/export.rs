@@ -48,6 +48,8 @@ pub struct ExportSpec {
     pub hdr: bool,
     /// "Happy One": every frame of unevenly stamped footage shown once.
     pub happy_one: bool,
+    /// The copies made of the file once it is written; see [`crate::unique`].
+    pub copies: Vec<crate::unique::Copy>,
 }
 
 /// One progress report: which frame of how many, in which stage.

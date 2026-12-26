@@ -54,11 +54,17 @@ pub enum ExportMsg {
     /// "Happy One": footage stamped unevenly read frame by frame, and the
     /// written file checked for repeated frames.
     HappyOneChanged(bool),
+    /// Copies of the export, each at another speed and size.
+    UniqueChanged(bool),
+    /// How many of them, as the index of the choice: one less.
+    CopiesChanged(i32),
     /// The written file was checked: its repeated frames, of how many, or
     /// nothing when it could not be read.
     Checked {
         written: String,
         found: Option<concat_media::even::Smoothness>,
+        /// What each copy came out as, a line each.
+        copies: Vec<String>,
     },
     /// For an HDR timeline: written HDR (true), or tone-mapped to SDR.
     HdrChanged(bool),
@@ -87,6 +93,55 @@ pub enum ExportMsg {
     Finished(Result<String, Halt>),
 }
 
+/// What each copy of `original` came out as: its name, speed and size, how
+/// long it was and is, its fingerprint, and whether it moves smoothly.
+fn report(original: &std::path::Path, copies: &[concat_host::unique::Copy]) -> Vec<String> {
+    let hash = |path: &std::path::Path| {
+        concat_host::unique::fingerprint(path).unwrap_or_else(|_| "?".to_owned())
+    };
+    let seconds = |path: &std::path::Path| {
+        concat_media::probe::probe(path)
+            .ok()
+            .and_then(|info| info.duration)
+            .map_or_else(
+                || "?".to_owned(),
+                |length| format!("{:.2}", length.as_f64()),
+            )
+    };
+    let (hash_before, length_before) = if copies.is_empty() {
+        return Vec::new();
+    } else {
+        (hash(original), seconds(original))
+    };
+    copies
+        .iter()
+        .map(|copy| {
+            let path = std::path::Path::new(&copy.output);
+            let moves = match concat_media::even::check(path) {
+                Ok(found) if found.is_smooth() => t("happyOne.smooth"),
+                Ok(found) => tf(
+                    "happyOne.repeats",
+                    &[&found.repeats.to_string(), &found.frames.to_string()],
+                ),
+                Err(_) => t("happyOne.unchecked"),
+            };
+            tf(
+                "unique.copy",
+                &[
+                    &path.file_name().unwrap_or_default().to_string_lossy(),
+                    &format!("{:.2}", copy.speed as f64 / 100.0),
+                    &format!("{:.2}", copy.zoom as f64 / 100.0),
+                    &length_before,
+                    &seconds(path),
+                    &hash_before,
+                    &hash(path),
+                    &moves,
+                ],
+            )
+        })
+        .collect()
+}
+
 /// The export sheet's state.
 pub struct ExportPane {
     pub open: bool,
@@ -102,6 +157,12 @@ pub struct ExportPane {
     pub ten_bit: bool,
     /// See [`ExportMsg::HappyOneChanged`].
     pub happy_one: bool,
+    /// See [`ExportMsg::UniqueChanged`].
+    pub unique: bool,
+    /// How many copies, 1..=[`concat_host::unique::MOST`].
+    pub copies: usize,
+    /// The copies the export under way was told to make.
+    making: Vec<concat_host::unique::Copy>,
     /// An HDR timeline written tone-mapped to SDR rather than as it is.
     pub sdr: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
@@ -128,6 +189,9 @@ impl Default for ExportPane {
             codec: 0,
             ten_bit: false,
             happy_one: true,
+            unique: false,
+            copies: 3,
+            making: Vec::new(),
             sdr: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
@@ -174,7 +238,15 @@ impl ExportPane {
             }
             ExportMsg::TenBitChanged(on) => self.ten_bit = on,
             ExportMsg::HappyOneChanged(on) => self.happy_one = on,
-            ExportMsg::Checked { written, found } => {
+            ExportMsg::UniqueChanged(on) => self.unique = on,
+            ExportMsg::CopiesChanged(index) => {
+                self.copies = (index.max(0) as usize + 1).min(concat_host::unique::MOST);
+            }
+            ExportMsg::Checked {
+                written,
+                found,
+                copies,
+            } => {
                 let said = match found {
                     None => tf("happyOne.unchecked", &[]),
                     Some(found) if found.is_smooth() => t("happyOne.smooth"),
@@ -186,7 +258,10 @@ impl ExportPane {
                 let rough = found.is_none_or(|found| !found.is_smooth());
                 studio.notify(&said, rough);
                 if self.phase == ExportPhase::Done && self.written == written {
-                    self.message = said;
+                    self.message = std::iter::once(said)
+                        .chain(copies)
+                        .collect::<Vec<_>>()
+                        .join("\n");
                 }
             }
             ExportMsg::HdrChanged(on) => self.sdr = !on,
@@ -258,16 +333,23 @@ impl ExportPane {
                 self.progress = 1.0;
                 self.written = written.clone();
                 studio.notify(&t("export.exportFinished"), false);
-                if self.happy_one {
+                let making = std::mem::take(&mut self.making);
+                if self.happy_one || !making.is_empty() {
                     self.message = t("happyOne.checking");
                     let checked = std::thread::Builder::new()
                         .name("concat check".to_owned())
                         .spawn(move || {
-                            let found = concat_media::even::check(std::path::Path::new(&written))
+                            let path = std::path::Path::new(&written);
+                            let found = concat_media::even::check(path)
                                 .inspect_err(|error| log::warn!("export: not checked: {error}"))
                                 .ok();
+                            let copies = report(path, &making);
                             on_ui(move |studio, _, _| {
-                                studio.handle(Msg::Export(ExportMsg::Checked { written, found }));
+                                studio.handle(Msg::Export(ExportMsg::Checked {
+                                    written,
+                                    found,
+                                    copies,
+                                }));
                             });
                         });
                     if let Err(error) = checked {
@@ -534,6 +616,11 @@ impl ExportPane {
         let Some(session) = studio.session.as_ref() else {
             return;
         };
+        self.making = if self.unique {
+            concat_host::unique::plan(std::path::Path::new(&output), self.copies)
+        } else {
+            Vec::new()
+        };
         let spec = ExportSpec {
             output: output.clone(),
             // Unused at an average bitrate; the quality the encoder falls
@@ -543,6 +630,7 @@ impl ExportPane {
             codec: self.codec(studio),
             ten_bit: self.deep(studio),
             happy_one: self.happy_one,
+            copies: self.making.clone(),
             rate_mode: concat_media::RateMode::Average,
             bitrate_kbps: self.target_kbps(studio),
             // Video range, what every player and every platform expects.
@@ -589,6 +677,7 @@ impl ExportPane {
                         concat_export::RENDERING_IN_SOFTWARE => t("export.renderingInSoftware"),
                         "mixing audio" => t("export.mixingAudio"),
                         "muxing" => t("export.finalisingFile"),
+                        concat_host::unique::COPYING => t("unique.making"),
                         other => other.to_owned(),
                     };
                     on_ui(move |studio, _, _| {
@@ -663,7 +752,16 @@ impl ExportPane {
                 // thread (#324); see `Monitor::off_thread`. None there or
                 // without a GPU, and the render then opens what it can.
                 let compositor = monitor.off_thread();
-                export::run_on(&request, compositor, cancel, &mut report)
+                let written = export::run_on(&request, compositor, cancel, &mut report)?;
+                concat_host::unique::make(
+                    &request,
+                    &written,
+                    &spec.copies,
+                    || monitor.off_thread(),
+                    cancel,
+                    &mut report,
+                )?;
+                Ok(written)
             },
             |studio, _, _, result| studio.handle(Msg::Export(ExportMsg::Finished(result))),
         );
@@ -742,6 +840,8 @@ impl ExportPane {
             rate_controlled: self.codec(studio).rate_controlled(),
             ten_bit: self.ten_bit,
             happy_one: self.happy_one,
+            unique: self.unique,
+            copies: self.copies as i32 - 1,
             hdr_timeline: is_hdr(&frame.color),
             hdr: self.hdr(studio),
             deep_available: concat_media::VideoCodec::ALL

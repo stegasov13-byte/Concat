@@ -6,6 +6,7 @@ import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Progress } from "../primitives/modal.slint";
 import { NumberField } from "../primitives/number-field.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
 import { Switch } from "../inspector/controls.slint";
 import { PaneScroll } from "../workspace/pane.slint";
@@ -68,6 +69,10 @@ export struct ExportData {
     ten-bit: bool,
     /// Every frame of unevenly stamped footage shown once.
     happy-one: bool,
+    /// Copies of the export at other speeds and sizes, and how many: the
+    /// index of the choice, one less than the count.
+    unique: bool,
+    copies: int,
     /// The timeline is HDR, so the file can be written HDR or SDR.
     hdr-timeline: bool,
     /// It is being written HDR: ten bits, HEVC or AV1.
@@ -301,6 +306,8 @@ component OutputSection inherits DialogSection {
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
     callback happy-one-changed(on: bool);
+    callback unique-changed(on: bool);
+    callback copies-changed(index: int);
     callback hdr-changed(on: bool);
 
     title: I18n.t("export.output");
@@ -426,17 +433,51 @@ component OutputSection inherits DialogSection {
     }
 
     // The name is the same in every language.
-    DialogRow {
-        label: "Happy One";
-        HorizontalLayout {
-            alignment: end;
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: root.data.happy-one;
-                    toggled(on) => { root.happy-one-changed(on); }
-                }
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: "HappyWan";
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.data.happy-one;
+                toggled(on) => { root.happy-one-changed(on); }
             }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            horizontal-stretch: 1;
+            text: I18n.t("unique.make");
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.data.unique;
+                toggled(on) => { root.unique-changed(on); }
+            }
+        }
+    }
+
+    if root.data.unique: DialogRow {
+        label: I18n.t("unique.copies");
+        SegmentedControl {
+            horizontal-stretch: 1;
+            options: ["1", "2", "3", "4", "5"];
+            current: root.data.copies;
+            changed(index) => { root.copies-changed(index); }
         }
     }
 }
@@ -546,7 +587,7 @@ component ExportFooter inherits VerticalLayout {
         }
     }
 
-    // What the check of the written file found; see Happy One.
+    // What the check of the written file found; see HappyWan.
     if root.data.phase == ExportPhase.done && root.data.message != "": Text {
         text: root.data.message;
         color: Theme.fg-muted;
@@ -625,6 +666,8 @@ export component ExportDialog inherits Rectangle {
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
     callback happy-one-changed(on: bool);
+    callback unique-changed(on: bool);
+    callback copies-changed(index: int);
     callback hdr-changed(on: bool);
     callback bitrate-changed(mbps: float);
     callback begin();
@@ -761,6 +804,8 @@ export component ExportDialog inherits Rectangle {
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
                             happy-one-changed(on) => { root.happy-one-changed(on); }
+                            unique-changed(on) => { root.unique-changed(on); }
+                            copies-changed(index) => { root.copies-changed(index); }
                             hdr-changed(on) => { root.hdr-changed(on); }
                         }
                     }
@@ -801,6 +846,8 @@ export component ExportDialog inherits Rectangle {
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
                                 happy-one-changed(on) => { root.happy-one-changed(on); }
+                                unique-changed(on) => { root.unique-changed(on); }
+                                copies-changed(index) => { root.copies-changed(index); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
                             }
                         }
@@ -837,6 +884,8 @@ export component ExportDialog inherits Rectangle {
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
                                 happy-one-changed(on) => { root.happy-one-changed(on); }
+                                unique-changed(on) => { root.unique-changed(on); }
+                                copies-changed(index) => { root.copies-changed(index); }
                                 hdr-changed(on) => { root.hdr-changed(on); }
                             }
                         }

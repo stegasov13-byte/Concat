@@ -17,6 +17,7 @@
 use std::path::Path;
 
 use concat_core::time::Rational;
+use ffmpeg_the_third as ffmpeg;
 
 use crate::decode::{DecodeOptions, Decoder, FrameSource};
 use crate::error::Error;
@@ -127,6 +128,18 @@ impl Smoothness {
             repeats,
         }
     }
+}
+
+/// How many frames the picture of the file at `path` has, by its
+/// container's index.
+pub fn frames(path: &Path) -> Result<usize, Error> {
+    crate::ffi::init();
+    let input =
+        ffmpeg::format::input(path).map_err(|error| crate::ffi::fail("open", path, error))?;
+    let stream = crate::ffi::picture(&input).ok_or_else(|| Error::NoVideoStream {
+        path: path.to_path_buf(),
+    })?;
+    Ok(crate::ffi::index_stamps(&stream).len())
 }
 
 /// Reads the file at `path` frame by frame, small, and counts the repeats.
