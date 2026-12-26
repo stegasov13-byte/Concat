@@ -252,7 +252,9 @@ pub fn installed_as() -> Result<PackageKind, Fixed> {
     static KNOWN: OnceLock<Result<PackageKind, Fixed>> = OnceLock::new();
     *KNOWN.get_or_init(|| {
         if cfg!(target_os = "macos") {
-            Ok(PackageKind::Dmg)
+            // Tarvelo Studio is not in Concat's releases: one of those put
+            // in its place would be the other program.
+            Err(Fixed::NotFromPackage)
         } else if cfg!(target_os = "windows") {
             let dir = std::env::current_exe()
                 .ok()

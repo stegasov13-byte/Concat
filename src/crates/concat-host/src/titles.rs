@@ -391,8 +391,13 @@ impl Titles {
         // Two lines, whatever the style's layout: the card shows the
         // look, not the timing.
         let title = card_title(package, line);
+        let last = title.words.len().saturating_sub(1);
         let moment = Moment {
-            word: 1.min(title.words.len().saturating_sub(1)),
+            word: if hides_upcoming(&title) {
+                last
+            } else {
+                1.min(last)
+            },
             layer: Layer::Whole,
             tint: card_tint(&title, 0),
         };
@@ -2332,7 +2337,13 @@ mod tests {
         for package in crate::caption_styles::builtins() {
             let line = package.sample("en").expect("a built-in says what it does");
             assert_ne!(line, CARD_LINE, "{}", package.id);
-            for code in ["fr", "ja", "ur", "zh-Hans"] {
+            // Tarvelo's own speak the three languages it is made in.
+            let codes: &[&str] = if package.id.starts_with("concat.") {
+                &["fr", "ja", "ur", "zh-Hans"]
+            } else {
+                &["de", "ru"]
+            };
+            for code in codes {
                 assert_ne!(package.sample(code), Some(line), "{} in {code}", package.id);
             }
             let card = titles.caption_card(package, line).expect("a card");
@@ -2378,7 +2389,11 @@ mod tests {
             }
             paths.insert(card.still);
         }
-        assert_eq!(paths.len(), 7, "each its own");
+        assert_eq!(
+            paths.len(),
+            crate::caption_styles::builtins().len(),
+            "each its own"
+        );
         let _ = std::fs::remove_dir_all(dirs.data.parent().expect("a scratch root"));
     }
 
@@ -2574,7 +2589,10 @@ impl CardIndex {
 /// each word timed half a second apart.
 fn card_title(package: &crate::caption_styles::CaptionPackage, line: &str) -> Title {
     let content = line.to_owned();
-    let words = concat_doc::model::word_spans(&content)
+    let spans = concat_doc::model::word_spans(&content);
+    // The longest word stands for the one that matters.
+    let key = (0..spans.len()).max_by_key(|at| spans[*at].2 - spans[*at].1);
+    let words = spans
         .into_iter()
         .enumerate()
         .map(|(index, (_, from, to))| concat_doc::model::TimedWord {
@@ -2582,7 +2600,7 @@ fn card_title(package: &crate::caption_styles::CaptionPackage, line: &str) -> Ti
             end: index as f64 * 0.5 + 0.4,
             from,
             to,
-            keyword: false,
+            keyword: Some(index) == key,
         })
         .collect();
     Title {
@@ -2590,6 +2608,15 @@ fn card_title(package: &crate::caption_styles::CaptionPackage, line: &str) -> Ti
         words,
         ..package.title(PREVIEW_SIZE)
     }
+}
+
+/// Whether a word shows only once it is said: such a style's still is of the
+/// line said to its end.
+fn hides_upcoming(title: &Title) -> bool {
+    title
+        .word_looks
+        .as_ref()
+        .is_some_and(|looks| looks.upcoming.opacity == Some(0.0))
 }
 
 /// The spoken colour the `at`th caption takes from the style's variety,

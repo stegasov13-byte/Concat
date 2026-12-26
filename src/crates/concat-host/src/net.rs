@@ -190,6 +190,31 @@ pub fn get(
     }
 }
 
+/// Sends `body` to `url` as JSON, by the way [`get`] would go first and by
+/// that alone: an order that got through and whose answer did not must not
+/// be placed again.
+pub fn post(
+    url: &str,
+    connect: Duration,
+    read: Duration,
+    trust: Trust,
+    prepare: &dyn Fn(ureq::Request) -> ureq::Request,
+    body: &serde_json::Value,
+) -> Result<ureq::Response, Box<Failure>> {
+    let route = crate::route::for_url(url);
+    prepare(agent(route.as_ref(), connect, read, trust).post(url))
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .map_err(|error| {
+            let cause = classify(&error, route.is_some());
+            Box::new(Failure {
+                error,
+                cause,
+                proxy: route.map(|route| route.shown.clone()),
+            })
+        })
+}
+
 /// An agent with these timeouts, through `route` when there is one.
 fn agent(route: Option<&Route>, connect: Duration, read: Duration, trust: Trust) -> ureq::Agent {
     let tls = match trust {
