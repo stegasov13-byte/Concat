@@ -174,6 +174,12 @@ impl Studio {
                 // The relink dialog belongs to the project that opened it;
                 // this project's own check follows below.
                 self.relink = Default::default();
+                self.scene.project_changed();
+                let project = self
+                    .session
+                    .as_ref()
+                    .map(|session| std::path::PathBuf::from(session.path()));
+                self.make.project_changed(project);
                 self.unread_pending = None;
                 crate::host::next_project_epoch();
                 self.forget_art();
@@ -453,6 +459,12 @@ impl Studio {
         // No dialog about files the project that just closed could not
         // find stays up over the launch screen.
         self.relink = Default::default();
+        self.scene.project_changed();
+        let project = self
+            .session
+            .as_ref()
+            .map(|session| std::path::PathBuf::from(session.path()));
+        self.make.project_changed(project);
         self.source = None;
         // A take running as the project closes without a save - Quit
         // without saving - stops, keeping its file for the next open to
@@ -563,6 +575,16 @@ impl Studio {
                 {
                     self.warn(&notice);
                 }
+            }
+            crate::panes::Msg::Make(msg) => {
+                let mut pane = std::mem::take(&mut self.make);
+                pane.update(msg, self);
+                self.make = pane;
+            }
+            crate::panes::Msg::Scene(msg) => {
+                let mut pane = std::mem::take(&mut self.scene);
+                pane.update(msg, self);
+                self.scene = pane;
             }
             crate::panes::Msg::Project(msg) => {
                 let mut pane = std::mem::take(&mut self.project_sheet);
