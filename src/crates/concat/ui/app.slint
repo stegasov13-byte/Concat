@@ -49,6 +49,23 @@ import {
     RelinkData,
     MissingMediaItem,
 } from "dialogs/relink.slint";
+import {
+    SceneChoiceRow,
+    SceneData,
+    SceneDialog,
+    SceneFindingRow,
+    SceneLinkRow,
+} from "dialogs/scene.slint";
+import {
+    MakeAccountRow,
+    MakeAct,
+    MakeData,
+    MakeDialog,
+    MakeField,
+    MakeJobRow,
+    MakePick,
+    MakeSaidRow,
+} from "dialogs/make.slint";
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
@@ -193,7 +210,7 @@ export {
     NewVoiceData,
 }
 export component App inherits Window {
-    title: "Concat";
+    title: "Tarvelo Studio";
     // The taskbar's and Alt-Tab's picture on Windows, and the window
     // list's on X11. A Mac takes its Dock icon from the bundle and ignores
     // this; the .exe's own, for Explorer, is embedded by build.rs.
@@ -237,7 +254,8 @@ export component App inherits Window {
         }
     }
     property <bool> sheet-open: root.export.open || root.settings.open
-        || root.project-sheet.open || root.captions.open || Speech.data.open
+        || root.project-sheet.open || root.captions.open || Speech.data.open || root.scene.open
+        || root.make.open
         || root.start.composing || root.new-voice.open;
     changed sheet-open => {
         if (!root.sheet-open) {
@@ -367,8 +385,6 @@ export component App inherits Window {
     in property <SettingsData> settings;
     in property <[ModelData]> transcribers;
     in property <[ModelData]> voices;
-    in property <[string]> versions;
-    in property <[string]> version-details;
     in property <[string]> languages;
     /// Settings > About's copyable block. Gathered once in main.rs and
     /// never republished — every line of it is fixed for the life of the
@@ -419,10 +435,6 @@ export component App inherits Window {
     callback settings-server-token-generated();
     callback settings-server-apply();
     callback settings-server-revert();
-    callback settings-check-updates();
-    callback settings-version-chosen(index: int);
-    callback settings-install-version();
-    callback settings-install-cancel();
     /// The Shortcuts page: a row asked to capture the next keys, and the
     /// two ways out of a change — put one row back, or put them all back.
     callback settings-shortcut-capture(id: string);
@@ -436,6 +448,37 @@ export component App inherits Window {
     callback model-choose-file(id: string);
 
     callback open-settings();
+    in property <MakeData> make;
+    callback make-open();
+    callback make-closed();
+    callback make-press(act: MakeAct, row: int);
+    callback make-edited(field: MakeField, text: string);
+    callback make-chose(pick: MakePick, index: int);
+
+    in property <SceneData> scene;
+    callback scene-open();
+    callback scene-closed();
+    callback scene-tab-changed(index: int);
+    callback scene-choose();
+    callback scene-reload();
+    callback scene-model-changed(index: int);
+    callback scene-duration-edited(text: string);
+    callback scene-ratio-changed(index: int);
+    callback scene-resolution-changed(index: int);
+    callback scene-paid-changed(index: int);
+    callback scene-limit-edited(text: string);
+    callback scene-queue();
+    callback scene-choose-source();
+    callback scene-choose-prompt();
+    callback scene-prompt-edited(text: string);
+    callback scene-name-edited(text: string);
+    callback scene-pick();
+    callback scene-choose-file(index: int);
+    callback scene-build();
+    callback scene-review();
+    callback scene-go-to(index: int);
+    callback scene-cancel();
+    callback scene-sign-in();
     callback export-clicked();
 
     /// The project sheet, opened from the Details panel.
@@ -661,6 +704,16 @@ export component App inherits Window {
                 // A floating card closes with its job running, which goes
                 // on and is there again when it is opened; a sheet that fills
                 // the window keeps itself while busy, as its × is gone.
+                if (root.make.open && !root.on-start && (root.front-tool == "make"
+                    || (!root.scene.open && !root.captions.open && !Speech.data.open))) {
+                    root.make-closed();
+                    return accept;
+                }
+                if (root.scene.open && !root.on-start && (root.front-tool == "scene"
+                    || (!root.captions.open && !Speech.data.open))) {
+                    root.scene-closed();
+                    return accept;
+                }
                 if (Speech.data.open && (root.front-tool == "speech" || !root.captions.open)) {
                     if (!root.sheets-fill || !Speech.data.running) { Speech.closed(); }
                     return accept;
@@ -747,6 +800,14 @@ export component App inherits Window {
                 toggle-maximize => { root.titlebar-toggle-maximize(); }
                 minimize => { root.titlebar-minimize(); }
                 close => { root.titlebar-close(); }
+                open-scene => {
+                    root.front-tool = "scene";
+                    root.scene-open();
+                }
+                open-make => {
+                    root.front-tool = "make";
+                    root.make-open();
+                }
                 open-settings => { root.open-settings(); }
                 add-pane(kind) => { Editor.dock-add(kind); }
                 export-clicked => { root.export-clicked(); }
@@ -859,6 +920,69 @@ export component App inherits Window {
             export-srt => { root.captions-export-srt(); }
         }
 
+        MakeDialog {
+            fill: root.sheets-fill;
+            floating: !root.sheets-fill;
+            z: root.front-tool == "make" ? 1 : 0;
+            raised => { root.front-tool = "make"; }
+            inset-top: root.safe-area-insets.top;
+            inset-bottom: root.safe-area-insets.bottom;
+            inset-left: root.safe-area-insets.left;
+            inset-right: root.safe-area-insets.right;
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            data: root.make;
+
+            closed => { root.make-closed(); }
+            press(act, row) => {
+                if (act == MakeAct.open-scene) { root.front-tool = "scene"; }
+                root.make-press(act, row);
+            }
+            edited(field, text) => { root.make-edited(field, text); }
+            chose(pick, index) => { root.make-chose(pick, index); }
+        }
+
+        SceneDialog {
+            fill: root.sheets-fill;
+            floating: !root.sheets-fill;
+            z: root.front-tool == "scene" ? 1 : 0;
+            raised => { root.front-tool = "scene"; }
+            inset-top: root.safe-area-insets.top;
+            inset-bottom: root.safe-area-insets.bottom;
+            inset-left: root.safe-area-insets.left;
+            inset-right: root.safe-area-insets.right;
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            data: root.scene;
+
+            closed => { root.scene-closed(); }
+            tab-changed(index) => { root.scene-tab-changed(index); }
+            choose-scene => { root.scene-choose(); }
+            reload => { root.scene-reload(); }
+            model-changed(index) => { root.scene-model-changed(index); }
+            duration-edited(text) => { root.scene-duration-edited(text); }
+            ratio-changed(index) => { root.scene-ratio-changed(index); }
+            resolution-changed(index) => { root.scene-resolution-changed(index); }
+            paid-changed(index) => { root.scene-paid-changed(index); }
+            limit-edited(text) => { root.scene-limit-edited(text); }
+            queue => { root.scene-queue(); }
+            choose-source => { root.scene-choose-source(); }
+            choose-prompt => { root.scene-choose-prompt(); }
+            prompt-edited(text) => { root.scene-prompt-edited(text); }
+            name-edited(text) => { root.scene-name-edited(text); }
+            pick => { root.scene-pick(); }
+            choose-file(index) => { root.scene-choose-file(index); }
+            build => { root.scene-build(); }
+            review => { root.scene-review(); }
+            go-to(index) => { root.scene-go-to(index); }
+            cancel => { root.scene-cancel(); }
+            sign-in => { root.scene-sign-in(); }
+        }
+
         SpeechDialog {
             fill: root.sheets-fill;
             floating: !root.sheets-fill;
@@ -962,8 +1086,6 @@ export component App inherits Window {
         data: root.settings;
         transcribers: root.transcribers;
         voices: root.voices;
-        versions: root.versions;
-        version-details: root.version-details;
         languages: root.languages;
         system-facts: root.system-facts;
         system-report: root.system-report;
@@ -1002,15 +1124,12 @@ export component App inherits Window {
         server-token-generated => { root.settings-server-token-generated(); }
         server-apply => { root.settings-server-apply(); }
         server-revert => { root.settings-server-revert(); }
-        check-updates => { root.settings-check-updates(); }
-        version-chosen(index) => { root.settings-version-chosen(index); }
-        install-version => { root.settings-install-version(); }
-        install-cancel => { root.settings-install-cancel(); }
         model-activated(id) => { root.model-activated(id); }
         model-download(id) => { root.model-download(id); }
         model-cancel(id) => { root.model-cancel(id); }
         model-remove(id) => { root.model-remove(id); }
         model-open-link(id) => { root.model-open-link(id); }
+        source-code => { root.start-link("github"); }
         model-choose-file(id) => { root.model-choose-file(id); }
     }
 

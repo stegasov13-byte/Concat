@@ -156,6 +156,8 @@ export component TitleBar inherits Rectangle {
     in property <int> keyboard-menu: -1;
     in property <int> keyboard-token;
     callback open-settings();
+    callback open-scene();
+    callback open-make();
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     callback export-clicked();
@@ -255,6 +257,16 @@ export component TitleBar inherits Rectangle {
                     root.menu-opened(2, view.absolute-position.x - root.absolute-position.x, true);
                 }
             }
+        }
+
+        if !root.minimal && !root.covered: MenuLabel {
+            label: I18n.t("make.title");
+            clicked => { root.open-make(); }
+        }
+
+        if !root.minimal && !root.covered: MenuLabel {
+            label: I18n.t("scene.title");
+            clicked => { root.open-scene(); }
         }
 
         Rectangle { horizontal-stretch: 1; }
