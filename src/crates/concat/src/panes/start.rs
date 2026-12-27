@@ -42,6 +42,9 @@ pub enum StartMsg {
     /// The folder the picker answered with.
     FolderChosen(String),
     Create,
+    /// Make a project for this idea of a film, with these pictures, and
+    /// have Claude begin with it.
+    Film(String, Vec<PathBuf>),
     /// Open a project that already exists, picked from disk.
     Open,
     /// The folder the Open picker answered with.
@@ -270,6 +273,7 @@ impl StartPane {
                 );
             }
             StartMsg::FolderChosen(folder) => self.location = folder,
+            StartMsg::Film(idea, pictures) => self.film(idea, pictures, studio),
             StartMsg::Create => self.create(studio),
             StartMsg::Open => self.open(),
             StartMsg::OpenChosen(folder) => Self::open_chosen(&folder, &self.location, studio),
@@ -416,6 +420,36 @@ impl StartPane {
             }
             Err(error) => self.error = error,
         }
+    }
+
+    /// Makes a project named after `idea`, and hands the idea to the
+    /// Create card in it.
+    fn film(&mut self, idea: String, pictures: Vec<PathBuf>, studio: &mut Studio) {
+        let words: Vec<&str> = idea.split_whitespace().take(5).collect();
+        let stem = projects::folder_name(words.join(" ").trim_end_matches(['.', ',', '!', '?']));
+        let place = PathBuf::from(&self.location);
+        self.name = (1..1000)
+            .map(|number| match number {
+                1 => stem.clone(),
+                number => format!("{stem} {number}"),
+            })
+            .find(|name| !place.join(name).exists())
+            .unwrap_or(stem);
+        // Upright, as the films are; the person or Claude says otherwise.
+        self.aspect = ASPECTS
+            .iter()
+            .position(|aspect| aspect.0 == "9:16")
+            .unwrap_or(self.aspect);
+        self.create(studio);
+        if !self.error.is_empty() {
+            studio.notify(&self.error, true);
+            return;
+        }
+        crate::host::on_ui(move |studio, _, _| {
+            studio.handle(crate::panes::Msg::Make(crate::panes::make::MakeMsg::Begin(
+                idea, pictures,
+            )));
+        });
     }
 
     /// Opens a project folder that already exists.
