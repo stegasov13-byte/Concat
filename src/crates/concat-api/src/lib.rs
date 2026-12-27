@@ -3453,7 +3453,11 @@ mod tests {
                 "concat.pop",
                 "concat.flash",
                 "concat.box",
-                "concat.subtle"
+                "concat.subtle",
+                "tarvelo.line",
+                "tarvelo.bar",
+                "tarvelo.overlay",
+                "tarvelo.stack"
             ]
         );
         assert_eq!(styles[1]["name"], "Highlight");
