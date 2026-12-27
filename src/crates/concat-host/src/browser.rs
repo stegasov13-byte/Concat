@@ -3,9 +3,9 @@
 
 //! A browser of our own, for the sites that generate pictures and clips.
 //!
-//! The person signs in to a site in this browser's window themselves; what
-//! the site remembers stays in the account's own folder, and no password
-//! passes through here. The window is the ordinary one, in sight all the
+//! The person signs in to a site themselves, in an ordinary window this
+//! program does not drive ([`SignIn`]); what the site remembers stays in
+//! the account's own folder, and no password passes through here. The window is the ordinary one, in sight all the
 //! time, and stays open between jobs, since the sites are slow to load.
 //!
 //! It is Chrome, or one of its kin, driven over the pipe Chrome itself
@@ -240,33 +240,114 @@ fn listen(from: std::fs::File, writer: &Mutex<std::fs::File>, answers: &Shared) 
     answers.1.notify_all();
 }
 
+/// Makes the folder a sign-in is kept in: nobody else's to read.
+#[cfg(unix)]
+fn private(profile: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::create_dir_all(profile)?;
+    std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))
+}
+
+/// What a window on `profile` is started with, whether it is driven or not:
+/// a cookie written by one is only read by the other when both keep their
+/// secrets the same way.
+fn arguments(profile: &Path) -> Vec<String> {
+    vec![
+        format!("--user-data-dir={}", profile.display()),
+        "--no-first-run".to_owned(),
+        "--no-default-browser-check".to_owned(),
+        // No question about the keychain at every start.
+        "--use-mock-keychain".to_owned(),
+        "--password-store=basic".to_owned(),
+    ]
+}
+
+/// An ordinary window for the person to sign in with, and nothing else:
+/// this program has no hold on it at all. Google turns a sign-in away in a
+/// window something else has the reins of, and that is its good right; what
+/// is signed in here is there afterwards in the window that does the work,
+/// which keeps the same profile.
+pub struct SignIn {
+    child: std::process::Child,
+}
+
+impl SignIn {
+    /// Opens the window on `url`.
+    #[cfg(unix)]
+    pub fn open(profile: &Path, url: &str) -> Result<SignIn, BrowserError> {
+        let program = find().ok_or(BrowserError::Missing)?;
+        let failed = |error: std::io::Error| BrowserError::Start(error.to_string());
+        private(profile).map_err(failed)?;
+        let child = std::process::Command::new(program)
+            .args(arguments(profile))
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(failed)?;
+        Ok(SignIn { child })
+    }
+
+    /// Opens a window; there is no profile to share with it here yet.
+    #[cfg(not(unix))]
+    pub fn open(_: &Path, _: &str) -> Result<SignIn, BrowserError> {
+        Err(BrowserError::Missing)
+    }
+
+    /// Whether the person has closed it.
+    pub fn closed(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_)) | Err(_))
+    }
+}
+
+impl Drop for SignIn {
+    /// Asks it to close as the person would, so that it writes down what
+    /// was signed in to, and waits for that.
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if !self.closed()
+            && let Ok(id) = i32::try_from(self.child.id())
+        {
+            // SAFETY: a signal to our own child, which has not been waited
+            // for, so the number is still its own.
+            unsafe {
+                libc::kill(id, libc::SIGTERM);
+            }
+        }
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(10) {
+            if self.closed() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 impl Browser {
     /// Opens a window that keeps its cookies in `profile`, on `url`.
     #[cfg(unix)]
     pub fn open(profile: &Path, url: &str) -> Result<Browser, BrowserError> {
-        use std::os::unix::fs::PermissionsExt;
-
         let program = find().ok_or(BrowserError::Missing)?;
         let failed = |error: std::io::Error| BrowserError::Start(error.to_string());
-        std::fs::create_dir_all(profile).map_err(failed)?;
-        // The folder holds a sign-in: nobody else's to read.
-        std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))
-            .map_err(failed)?;
-        let arguments = [
-            format!("--user-data-dir={}", profile.display()),
-            "--remote-debugging-pipe".to_owned(),
-            "--no-first-run".to_owned(),
-            "--no-default-browser-check".to_owned(),
-            // No question about the keychain at every start.
-            "--use-mock-keychain".to_owned(),
-            "--password-store=basic".to_owned(),
-            // A page behind another window goes on working.
-            "--disable-background-timer-throttling".to_owned(),
-            "--disable-backgrounding-occluded-windows".to_owned(),
-            "--disable-renderer-backgrounding".to_owned(),
-            "--window-size=1440,900".to_owned(),
-            url.to_owned(),
-        ];
+        private(profile).map_err(failed)?;
+        let mut arguments = arguments(profile);
+        arguments.extend(
+            [
+                "--remote-debugging-pipe",
+                // A page behind another window goes on working.
+                "--disable-background-timer-throttling",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--window-size=1440,900",
+                url,
+            ]
+            .map(str::to_owned),
+        );
         let (child, from, to) = start(&program, &arguments).map_err(failed)?;
         let answers: Shared = Arc::default();
         let writer = Arc::new(Mutex::new(to));

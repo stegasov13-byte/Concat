@@ -200,6 +200,23 @@
             return true;
         },
         heard() { return window.__tarveloHeard || ''; },
+        // Whether what is open in the library was made from `prompt`: its
+        // panel, the one with the download button, has the prompt in full.
+        // 2 is every word of it, 1 its beginning, 0 another one's, and
+        // null that no panel is open yet.
+        whose(prompt) {
+            let panel = all('button').find(e => /^(Herunterladen|Download)$/.test(norm(e.innerText)));
+            const titled = /Eingabeaufforderung|Prompt/i;
+            for (let i = 0; panel && i < 14 && !titled.test(panel.innerText); i++) panel = panel.parentElement;
+            if (!panel || !titled.test(panel.innerText)) return null;
+            const held = squash(panel.innerText);
+            // A reference is shown as a picture, not as its name.
+            const words = prompt.split(/@(?:Image|Audio|Video)\s*\d+/i).map(squash).filter(w => w.length > 11);
+            if (!words.length) return held.includes(squash(prompt)) ? 2 : 0;
+            if (words.every(w => held.includes(w))) return 2;
+            const start = words.join('').slice(0, 400);
+            return start.length === 400 && held.replace(/@(?:Image|Audio|Video)\d+/gi, '').includes(start) ? 1 : 0;
+        },
     };
     return true;
 })()

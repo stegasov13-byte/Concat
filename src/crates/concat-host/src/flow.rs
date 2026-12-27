@@ -3,7 +3,8 @@
 
 //! Google Flow, in a browser window of our own.
 //!
-//! The person signs in to it themselves, as on any page. The prompt is put
+//! The person signs in to it themselves, in a window of their own (see
+//! [`crate::browser::SignIn`]). The prompt is put
 //! into its field; which network makes the picture and the press that
 //! makes it stay with the person, since what it costs is only said in the
 //! window. Whatever they download there lands in the project.
@@ -25,6 +26,25 @@ pub const MODELS: &[&str] = &["Nano Banana 3", "Nano Banana 2.1"];
 
 /// The name of its browser profile.
 pub const PROFILE: &str = "flow";
+
+/// Whether somebody is signed in, as the site's own page tells it; nothing
+/// when it does not say.
+pub fn signed_in(browser: &mut Browser) -> Result<Option<bool>, SiteError> {
+    const ASK: &str = "fetch('/fx/api/auth/session').then(a => a.ok ? a.json() : null)\
+                       .then(s => s && typeof s === 'object' ? !!s.user : null).catch(() => null)";
+    let begun = Instant::now();
+    browser.go(HOME)?;
+    while begun.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_secs(2));
+        if let Ok(said) = browser.evaluate(&format!(
+            "location.hostname === 'labs.google' ? {ASK} : null"
+        )) && let Some(signed) = said.as_bool()
+        {
+            return Ok(Some(signed));
+        }
+    }
+    Ok(None)
+}
 
 /// Finds the largest field one can write in, and says where it is.
 const FIELD: &str = r"(() => {

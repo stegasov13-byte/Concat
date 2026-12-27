@@ -39,6 +39,31 @@ pub const VIDEO_MODELS: &[&str] = &[
 /// The networks that make pictures.
 pub const IMAGE_MODELS: &[&str] = &["Seedream 5.5", "Nano Banana 3"];
 
+/// The sizes a picture network makes, by the names the site gives them.
+pub fn image_sizes(model: &str) -> &'static [&'static str] {
+    match model {
+        "Nano Banana 3" => &["1K", "2K", "4K", "8K"],
+        _ => &["1.5K", "2K", "3K"],
+    }
+}
+
+/// The shapes a picture network makes.
+pub fn image_ratios(model: &str) -> &'static [&'static str] {
+    match model {
+        "Nano Banana 3" => &[
+            "9:16", "16:9", "1:1", "3:4", "4:3", "2:3", "3:2", "21:9", "4:5", "5:4", "1:4", "4:1",
+            "1:8", "8:1",
+        ],
+        _ => &["9:16", "16:9", "1:1", "3:4", "4:3", "2:3", "3:2", "21:9"],
+    }
+}
+
+/// Whether the site makes pictures with `model` at `size` without taking
+/// credits, for an account that has that at all.
+pub fn image_free(model: &str, size: &str) -> bool {
+    model != "Nano Banana 3" && size != "3K"
+}
+
 /// How long the slow site is given for a page, or for the files.
 const PAGE_PATIENCE: Duration = Duration::from_secs(240);
 const STEP_PATIENCE: Duration = Duration::from_secs(20);
@@ -82,6 +107,17 @@ pub struct Order {
     /// The most credits it may cost in all; zero is free only.
     #[serde(default)]
     pub limit: u32,
+    /// Paid for even where the site would do it for nothing, since what is
+    /// paid for is made at once. Only with a limit above zero.
+    #[serde(default)]
+    pub fast: bool,
+}
+
+impl Order {
+    /// Whether it is paid for whatever the site has for nothing.
+    pub fn pays(&self) -> bool {
+        self.fast && self.limit > 0
+    }
 }
 
 /// What of an order the page did not take over.
@@ -186,6 +222,15 @@ pub struct Sent {
     pub page: String,
 }
 
+/// What an order came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The files, fetched.
+    pub files: Vec<PathBuf>,
+    /// What the site calls them.
+    pub ids: Vec<String>,
+}
+
 /// Something in the site's library.
 #[derive(Clone, Debug, Deserialize)]
 struct Tile {
@@ -240,13 +285,15 @@ fn counted(part: &str, word: &str) -> Option<u32> {
     rest.starts_with(word).then(|| number.parse().ok())?
 }
 
-/// Which of `tiles`, the newest first, came after those `known`.
-fn fresh<'t>(tiles: &'t [Tile], known: &[String]) -> &'t [Tile] {
-    let end = tiles
+/// Which of `tiles`, the newest first, came after those `known` and are
+/// not `others`.
+fn fresh(tiles: &[Tile], known: &[String], others: &[String]) -> Vec<Tile> {
+    tiles
         .iter()
-        .position(|tile| known.contains(&tile.id))
-        .unwrap_or(tiles.len());
-    &tiles[..end]
+        .take_while(|tile| !known.contains(&tile.id))
+        .filter(|tile| !others.contains(&tile.id))
+        .cloned()
+        .collect()
 }
 
 /// The site's name for a file's kind.
@@ -385,12 +432,21 @@ impl<'a> Dreamina<'a> {
 
     /// The credits of the account signed in.
     pub fn balance(&mut self) -> Result<Option<u32>, SiteError> {
-        Ok(self.open(Made::Video)?.balance)
+        let page = self.open(Made::Video)?;
+        // The page can be worked, and shows a number, with nobody signed
+        // in to it; the button to do so says how it is.
+        if page.signed_out {
+            return Err(SiteError::SignedOut);
+        }
+        Ok(page.balance)
     }
 
     /// Fills the page with `order` and reads it back. Nothing is sent.
     fn prepare(&mut self, order: &Order) -> Result<Page, SiteError> {
         let page = self.open(order.made)?;
+        if page.signed_out {
+            return Err(SiteError::SignedOut);
+        }
         let mut left = page.items;
         while left > 0 {
             // All at once from their list, or, a few, one by one: the
@@ -413,14 +469,21 @@ impl<'a> Dreamina<'a> {
         self.attach(order)?;
         self.ask(&format!("write({})", json!(order.prompt)))?;
         self.until("prompt", STEP_PATIENCE, &order.prompt, |page| page.prompt)?;
-        // Free is taken wherever the site has it, whatever the order may
-        // cost.
-        if self.page("")?.unlimited == Some(false) {
+        // What the site has for nothing is taken wherever it is, unless the
+        // person asked to pay for the speed.
+        let wanted = !order.pays();
+        for _ in 0..2 {
+            if self.page("")?.unlimited != Some(!wanted) {
+                break;
+            }
             self.press("unlimited", "")?;
             self.pause(Duration::from_secs(2))?;
-            if self.page("")?.unlimited == Some(false) {
+            if self.page("")?.unlimited == Some(!wanted) {
                 self.escape()?;
             }
+        }
+        if order.pays() && self.page("")?.unlimited == Some(true) {
+            return Err(SiteError::Stuck("unlimited".to_owned()));
         }
         // The price is fetched anew after every change; the last one is of
         // the order as it stands.
@@ -438,32 +501,68 @@ impl<'a> Dreamina<'a> {
         }
     }
 
-    fn choose_model(&mut self, model: &str) -> Result<(), SiteError> {
-        let holds = |page: &Page| page.parts.iter().any(|part| part == model);
+    /// Opens one of the page's lists and presses on `choices` in it, until
+    /// the page is as `holds` wants it. The site does not hear a press that
+    /// comes too early, so a list that did not open is opened again.
+    fn choose(
+        &mut self,
+        opener: &'static str,
+        kind: &'static str,
+        choices: &[&str],
+        holds: impl Fn(&Page) -> bool,
+    ) -> Result<(), SiteError> {
         if holds(&self.page("")?) {
             return Ok(());
         }
-        self.press("model", "")?;
-        self.press("model-name", model)?;
-        self.until("model", STEP_PATIENCE, "", holds)?;
+        let mut last = SiteError::Stuck(opener.to_owned());
+        for _ in 0..3 {
+            self.press(opener, "")?;
+            let begun = Instant::now();
+            let mut there = false;
+            while !there && begun.elapsed() < Duration::from_secs(8) {
+                there = self.spot(kind, choices[0])?.is_some();
+                self.pause(Duration::from_millis(400))?;
+            }
+            if !there {
+                last = SiteError::NoOption(choices[0].to_owned());
+                self.escape()?;
+                continue;
+            }
+            for choice in choices {
+                self.press(kind, choice)?;
+            }
+            if kind == "option" {
+                self.escape()?;
+            }
+            match self.until(opener, Duration::from_secs(10), "", &holds) {
+                Ok(_) => return Ok(()),
+                Err(SiteError::Stuck(step)) => last = SiteError::Stuck(step),
+                Err(error) => return Err(error),
+            }
+            self.escape()?;
+        }
+        Err(last)
+    }
+
+    fn choose_model(&mut self, model: &str) -> Result<(), SiteError> {
+        self.choose("model", "model-name", &[model], |page| {
+            page.parts.iter().any(|part| part == model)
+        })?;
         // Its other choices follow the network.
         self.pause(Duration::from_millis(1500))
     }
 
     fn choose_shape(&mut self, order: &Order) -> Result<(), SiteError> {
-        let holds = |page: &Page| {
-            [&order.ratio, &order.resolution]
-                .iter()
-                .all(|wanted| page.parts.iter().any(|part| part == *wanted))
-        };
-        if holds(&self.page("")?) {
-            return Ok(());
-        }
-        self.press("format", "")?;
-        self.press("option", &order.ratio)?;
-        self.press("option", &order.resolution)?;
-        self.escape()?;
-        self.until("format", STEP_PATIENCE, "", holds).map(drop)
+        self.choose(
+            "format",
+            "option",
+            &[&order.ratio, &order.resolution],
+            |page| {
+                [&order.ratio, &order.resolution]
+                    .iter()
+                    .all(|wanted| page.parts.iter().any(|part| part == *wanted))
+            },
+        )
     }
 
     fn choose_length(&mut self, seconds: u32) -> Result<(), SiteError> {
@@ -488,18 +587,11 @@ impl<'a> Dreamina<'a> {
     }
 
     fn choose_count(&mut self, count: u32) -> Result<(), SiteError> {
-        let holds = |page: &Page| {
+        self.choose("count", "option", &[&count.to_string()], |page| {
             page.parts
                 .iter()
                 .any(|part| counted(part, "Bild").or(counted(part, "Image")) == Some(count))
-        };
-        if holds(&self.page("")?) {
-            return Ok(());
-        }
-        self.press("count", "")?;
-        self.press("option", &count.to_string())?;
-        self.escape()?;
-        self.until("count", STEP_PATIENCE, "", holds).map(drop)
+        })
     }
 
     /// Unfolds the pile of files, which is what counts them by kind.
@@ -628,7 +720,8 @@ impl<'a> Dreamina<'a> {
                 return Err(SiteError::AskedToPay);
             }
             watched = page.url;
-            if page.queued {
+            // Its own page is where the site says what became of it.
+            if page.queued && watched.contains("workspace=") {
                 break;
             }
         }
@@ -666,75 +759,121 @@ impl<'a> Dreamina<'a> {
         }
     }
 
-    /// Waits for what `order` made: the library is looked into until more
-    /// is there than `known`. `waited` is how long it has been out already.
+    /// Looks once whether what `order` made is there, and fetches it.
+    /// Nothing is taken that was made from another prompt, whatever else is
+    /// made on this account meanwhile: the site keeps the prompt with every
+    /// picture and clip. `known` was there before it was sent; `others` are
+    /// the ones since that belong to other orders, and those found to are
+    /// added.
     pub fn collect(
         &mut self,
         order: &Order,
         known: &[String],
-        watched: &str,
-        waited: Duration,
+        others: &mut Vec<String>,
         folder: &Path,
         name: &str,
-    ) -> Result<Vec<PathBuf>, SiteError> {
-        const PATIENCE: Duration = Duration::from_secs(6 * 3600);
-        let begun = Instant::now();
-        let mut round = 0_u32;
-        loop {
-            // What the site says of it is on the page it was sent from,
-            // and going there each time would only wear it out.
-            round += 1;
-            if round.is_multiple_of(6) && watched.starts_with(SITE) {
-                self.browser.go(watched)?;
-                self.pause(Duration::from_secs(12))?;
-                if let Ok(page) = self.page("")
-                    && !page.failed.is_empty()
-                    && !page.queued
-                {
-                    return Err(SiteError::Rejected(page.failed));
-                }
-            }
-            match self.library(order.made) {
-                Ok(tiles) => {
-                    let fresh = fresh(&tiles, known);
-                    match order.made {
-                        Made::Video => {
-                            // The earliest of its length is this one's: one
-                            // is out at a time.
-                            let ours = fresh.iter().rev().find(|tile| {
-                                tile.seconds
-                                    .is_some_and(|seconds| seconds.abs_diff(order.duration) <= 1)
-                            });
-                            if let Some(tile) = ours {
-                                let source = self.video_source(tile)?;
-                                if !source.is_empty() {
-                                    return self
-                                        .fetch(&source, folder, name, "mp4")
-                                        .map(|file| vec![file]);
-                                }
-                            }
-                        }
-                        Made::Image => {
-                            let count = order.count.max(1) as usize;
-                            if fresh.len() >= count {
-                                let ids: Vec<String> = fresh[fresh.len() - count..]
-                                    .iter()
-                                    .map(|tile| tile.id.clone())
-                                    .collect();
-                                return self.fetch_images(&ids, folder, name);
-                            }
-                        }
-                    }
-                }
-                Err(error) if error.stops_all() => return Err(error),
-                // The network gone for a while does not lose what is made.
-                Err(error) => log::info!("dreamina: the library did not open: {error:?}"),
-            }
-            if waited + begun.elapsed() > PATIENCE {
-                return Err(SiteError::Never);
-            }
-            self.pause(Duration::from_secs(40))?;
+    ) -> Result<Option<Found>, SiteError> {
+        let card = match order.made {
+            Made::Video => "video-card",
+            Made::Image => "image-card",
+        };
+        let count = match order.made {
+            Made::Video => 1,
+            Made::Image => order.count.max(1) as usize,
+        };
+        let mut ours: Vec<Tile> = Vec::new();
+        // The earliest first.
+        let tiles = self.library(order.made)?;
+        let candidates: Vec<Tile> = fresh(&tiles, known, others)
+            .into_iter()
+            .rev()
+            .filter(|tile| {
+                order.made == Made::Image
+                    || tile
+                        .seconds
+                        .is_some_and(|seconds| seconds.abs_diff(order.duration) <= 1)
+            })
+            .collect();
+        if candidates.len() < count {
+            return Ok(None);
         }
+        for (index, tile) in candidates.into_iter().enumerate() {
+            if index > 0 {
+                self.library(order.made)?;
+            }
+            match self.made_from(card, &tile.id, order)? {
+                Some(true) => ours.push(tile),
+                Some(false) => others.push(tile.id),
+                // Not told this time; it is asked again the next.
+                None => {}
+            }
+            if ours.len() == count {
+                break;
+            }
+        }
+        if ours.len() < count {
+            return Ok(None);
+        }
+        let ids: Vec<String> = ours.iter().map(|tile| tile.id.clone()).collect();
+        let files = match order.made {
+            Made::Image => self.fetch_images(&ids, folder, name)?,
+            Made::Video => {
+                self.library(Made::Video)?;
+                let source = self.video_source(&ours[0])?;
+                if source.is_empty() {
+                    return Ok(None);
+                }
+                vec![self.fetch(&source, folder, name, "mp4")?]
+            }
+        };
+        Ok(Some(Found { files, ids }))
+    }
+
+    /// What the site says became of the order sent from `page`: its word
+    /// for it when it was turned down.
+    pub fn refused(&mut self, page: &str) -> Result<Option<String>, SiteError> {
+        if !page.starts_with(SITE) || !page.contains("workspace=") {
+            return Ok(None);
+        }
+        self.browser.go(page)?;
+        self.pause(Duration::from_secs(15))?;
+        let page = self.page("")?;
+        Ok((!page.failed.is_empty() && !page.queued).then_some(page.failed))
+    }
+
+    /// Whether the picture or clip `id` of the library on the page was made
+    /// from the prompt of `order`; nothing when the site did not say.
+    fn made_from(
+        &mut self,
+        card: &'static str,
+        id: &str,
+        order: &Order,
+    ) -> Result<Option<bool>, SiteError> {
+        if let Err(error) = self.press(card, id) {
+            return match error {
+                SiteError::Stuck(_) => Ok(None),
+                error => Err(error),
+            };
+        }
+        let begun = Instant::now();
+        let mut said = None;
+        while begun.elapsed() < STEP_PATIENCE {
+            said = self
+                .ask(&format!("whose({})", json!(order.prompt)))?
+                .as_u64()
+                .or(said);
+            if said == Some(2) {
+                return Ok(Some(true));
+            }
+            // The panel is there before its text is.
+            if said.is_some() && begun.elapsed() > Duration::from_secs(6) {
+                break;
+            }
+            self.pause(Duration::from_millis(700))?;
+        }
+        // Clips of one film begin alike, but only one of them is out at a
+        // time and its length is right already.
+        Ok(said.map(|level| level == 1 && order.made == Made::Video))
     }
 
     fn video_source(&mut self, tile: &Tile) -> Result<String, SiteError> {
@@ -764,9 +903,7 @@ impl<'a> Dreamina<'a> {
     ) -> Result<Vec<PathBuf>, SiteError> {
         let mut files = Vec::new();
         for (index, id) in ids.iter().enumerate() {
-            if index > 0 {
-                self.library(Made::Image)?;
-            }
+            self.library(Made::Image)?;
             self.press("image-card", id)?;
             self.pause(Duration::from_secs(2))?;
             self.ask("overhear()")?;
@@ -976,6 +1113,26 @@ mod tests {
     }
 
     #[test]
+    fn only_what_has_a_limit_is_paid_for() {
+        let mut order = order();
+        order.fast = true;
+        assert!(!order.pays());
+        order.limit = 20;
+        assert!(order.pays());
+        order.fast = false;
+        assert!(!order.pays());
+    }
+
+    #[test]
+    fn every_picture_network_has_sizes_and_the_usual_shapes() {
+        for model in IMAGE_MODELS {
+            assert!(image_sizes(model).contains(&"2K"));
+            assert!(image_ratios(model).contains(&"16:9"));
+        }
+        assert!(!image_sizes("Nano Banana 3").contains(&"1.5K"));
+    }
+
+    #[test]
     fn pictures_are_counted() {
         let order = Order {
             made: Made::Image,
@@ -1000,8 +1157,9 @@ mod tests {
             seconds: None,
         };
         let tiles = [tile("c"), tile("b"), tile("a")];
-        assert_eq!(fresh(&tiles, &["a".into()]).len(), 2);
-        assert_eq!(fresh(&tiles, &["c".into()]).len(), 0);
-        assert_eq!(fresh(&tiles, &[]).len(), 3);
+        assert_eq!(fresh(&tiles, &["a".into()], &[]).len(), 2);
+        assert_eq!(fresh(&tiles, &["a".into()], &["c".into()]).len(), 1);
+        assert_eq!(fresh(&tiles, &["c".into()], &[]).len(), 0);
+        assert_eq!(fresh(&tiles, &[], &[]).len(), 3);
     }
 }
