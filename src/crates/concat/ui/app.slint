@@ -59,13 +59,18 @@ import {
 import {
     MakeAccountRow,
     MakeAct,
+    MakeCardRow,
+    MakeChangeRow,
     MakeData,
-    MakeDialog,
     MakeField,
     MakeJobRow,
     MakePick,
+    MakePictureRow,
+    MakeReelRow,
     MakeSaidRow,
-} from "dialogs/make.slint";
+    MakeShelfRow,
+} from "dialogs/make-parts.slint";
+import { MakeDialog } from "dialogs/make.slint";
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
@@ -834,6 +839,10 @@ export component App inherits Window {
                 search-edited(query) => { root.start-search-edited(query); }
                 sort-changed(sort) => { root.start-sort-changed(sort); }
                 link(name) => { root.start-link(name); }
+
+                make: root.make;
+                make-press(act, row) => { root.make-press(act, row); }
+                make-edited(field, text) => { root.make-edited(field, text); }
             }
 
             // Everything the workspace shows now reads the Editor global, so
@@ -1096,6 +1105,10 @@ export component App inherits Window {
         focus-keys => { keys.focus(); }
         closed => { root.settings-closed(); }
         page-changed(index) => { root.settings-page-changed(index); }
+        make: root.make;
+        make-press(act, row) => { root.make-press(act, row); }
+        make-edited(field, text) => { root.make-edited(field, text); }
+        make-chose(pick, index) => { root.make-chose(pick, index); }
         shortcut-capture(id) => { root.settings-shortcut-capture(id); }
         shortcut-reset(id) => { root.settings-shortcut-reset(id); }
         shortcut-reset-all => { root.settings-shortcut-reset-all(); }
