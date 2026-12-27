@@ -322,7 +322,9 @@ pub fn install(
         }
         std::fs::rename(&aside, &folder)
     };
-    put().map_err(|error: std::io::Error| fail(error.to_string()))?;
+    let put = put();
+    forget();
+    put.map_err(|error: std::io::Error| fail(error.to_string()))?;
     CaptionPackage::from_folder(&folder)
 }
 
@@ -331,7 +333,9 @@ pub fn remove(dirs: &AppDirs, id: &str) -> std::io::Result<()> {
     if !id.starts_with(&format!("{OWN_AUTHOR}.")) || id.contains(['/', '\\']) {
         return Ok(());
     }
-    std::fs::remove_dir_all(dirs.caption_styles().join(id))
+    let removed = std::fs::remove_dir_all(dirs.caption_styles().join(id));
+    forget();
+    removed
 }
 
 /// Why a package was not loaded.
@@ -396,13 +400,22 @@ pub fn load_dir(dir: &Path) -> (Vec<CaptionPackage>, Vec<PackageError>) {
     (packages, errors)
 }
 
+/// The folder read, when it last changed, and what was in it.
+type Held = (PathBuf, Option<SystemTime>, Vec<CaptionPackage>);
+
+/// What [`all`] read the last time.
+static HELD: Mutex<Option<Held>> = Mutex::new(None);
+
+/// Has the folder read again. Two changes within one tick of the disk's
+/// clock leave it with the same time.
+fn forget() {
+    *HELD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Every style there is: the built-ins, then those installed under
 /// `dirs`, read again only when their folder has changed. A package that
 /// does not load is left out and logged.
 pub fn all(dirs: &AppDirs) -> Vec<CaptionPackage> {
-    /// The folder read, when it last changed, and what was in it.
-    type Held = (PathBuf, Option<SystemTime>, Vec<CaptionPackage>);
-    static HELD: Mutex<Option<Held>> = Mutex::new(None);
     let dir = dirs.caption_styles();
     let stamp = std::fs::metadata(&dir)
         .and_then(|meta| meta.modified())

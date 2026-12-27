@@ -215,6 +215,33 @@ pub fn post(
         })
 }
 
+/// Sends the `length` bytes of `body` to `url`, once and by one way as
+/// [`post`] does: a body that was read from a file is gone when it is sent.
+pub fn upload(
+    url: &str,
+    connect: Duration,
+    read: Duration,
+    trust: Trust,
+    kind: &str,
+    length: u64,
+    body: impl std::io::Read,
+) -> Result<ureq::Response, Box<Failure>> {
+    let route = crate::route::for_url(url);
+    agent(route.as_ref(), connect, read, trust)
+        .post(url)
+        .set("Content-Type", kind)
+        .set("Content-Length", &length.to_string())
+        .send(body)
+        .map_err(|error| {
+            let cause = classify(&error, route.is_some());
+            Box::new(Failure {
+                error,
+                cause,
+                proxy: route.map(|route| route.shown.clone()),
+            })
+        })
+}
+
 /// An agent with these timeouts, through `route` when there is one.
 fn agent(route: Option<&Route>, connect: Duration, read: Duration, trust: Trust) -> ureq::Agent {
     let tls = match trust {

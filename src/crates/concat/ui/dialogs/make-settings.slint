@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// The Create card's two pages of the settings: every sign-in in one place,
+// and what Claude goes by.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button, DialogRow, DialogSection, Field } from "../primitives/modal.slint";
+import { SceneRow, SceneSelect, Words } from "scene.slint";
+import {
+    Dictated, MakeAct, MakeData, MakeField, MakePick, Moving, Row, Spoken
+} from "make-parts.slint";
+
+// Whether somebody is signed in, as it was found.
+component Signed inherits Text {
+    /// 0 not known, 1 signed in, 2 not, 3 being looked at
+    in property <int> state;
+    text: root.state == 1 ? I18n.t("make.connected")
+        : root.state == 2 ? I18n.t("make.notConnected")
+        : root.state == 3 ? I18n.t("make.looking")
+        : I18n.t("make.notLooked");
+    color: root.state == 1 ? Theme.green : root.state == 2 ? Theme.warn : Theme.fg-muted;
+    font-size: Theme.fs;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+export component AccountsPage inherits VerticalLayout {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+
+    if root.data.signing != -1: Rectangle {
+        background: Theme.raised;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            Words {
+                text: I18n.t("make.signInHint");
+                color: Theme.fg;
+            }
+            Moving { }
+            Row {
+                Button {
+                    primary: true;
+                    label: I18n.t("make.signInDone");
+                    clicked => { root.press(MakeAct.sign-in-done, 0); }
+                }
+            }
+        }
+    }
+
+    DialogSection {
+        first: true;
+        title: "Claude";
+        hint: I18n.t("make.claudeHint");
+        Signed { state: root.data.claude; }
+        Row {
+            Button {
+                label: I18n.t("make.signIn");
+                clicked => { root.press(MakeAct.sign-in-claude, 0); }
+            }
+            Button {
+                glyph: Glyph.reset;
+                label: I18n.t("make.look");
+                enabled: root.data.claude != 3;
+                clicked => { root.press(MakeAct.look-claude, 0); }
+            }
+        }
+    }
+
+    DialogSection {
+        title: "Dreamina";
+        hint: I18n.t("make.dreaminaHint");
+        if root.data.accounts.length == 0: Words { text: I18n.t("make.noAccounts"); }
+        for account[row] in root.data.accounts: SceneRow {
+            first: row == 0;
+            VerticalLayout {
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: account.name;
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: !account.signed ? I18n.t("make.notConnected")
+                            : account.credits == "" ? I18n.t("make.connected")
+                            : I18n.t1("make.connectedCredits", account.credits);
+                        color: account.signed ? Theme.green : Theme.warn;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if root.data.renaming == row: HorizontalLayout {
+                    spacing: 6px;
+                    Field {
+                        horizontal-stretch: 1;
+                        value: root.data.account-name;
+                        edited(text) => { root.edited(MakeField.account-name, text); }
+                    }
+                    Button {
+                        primary: true;
+                        label: I18n.t("make.saveCard");
+                        clicked => { root.press(MakeAct.save-name, row); }
+                    }
+                    Button {
+                        label: I18n.t("common.cancel");
+                        clicked => { root.press(MakeAct.leave-account, row); }
+                    }
+                }
+                if root.data.removing == row: Words {
+                    text: account.busy ? I18n.t("make.accountBusy")
+                        : I18n.t1("make.removeAccountSure", account.name);
+                    color: Theme.warn;
+                }
+                if root.data.removing == row: Row {
+                    if !account.busy: Button {
+                        danger: true;
+                        label: I18n.t("make.remove");
+                        clicked => { root.press(MakeAct.remove-sure, row); }
+                    }
+                    Button {
+                        label: I18n.t("common.cancel");
+                        clicked => { root.press(MakeAct.leave-account, row); }
+                    }
+                }
+                if root.data.renaming != row && root.data.removing != row: Row {
+                    Button {
+                        primary: !account.signed;
+                        label: I18n.t("make.signIn");
+                        enabled: root.data.signing == -1 && !root.data.looking;
+                        clicked => { root.press(MakeAct.sign-in, row); }
+                    }
+                    Button {
+                        glyph: Glyph.reset;
+                        label: I18n.t("make.look");
+                        enabled: root.data.signing == -1 && !root.data.looking;
+                        clicked => { root.press(MakeAct.look-account, row); }
+                    }
+                    Button {
+                        label: I18n.t("make.rename");
+                        clicked => { root.press(MakeAct.rename-account, row); }
+                    }
+                    Button {
+                        glyph: Glyph.trash;
+                        label: I18n.t("make.remove");
+                        clicked => { root.press(MakeAct.remove-account, row); }
+                    }
+                }
+            }
+        }
+        if root.data.looking: Moving { }
+        Row {
+            Button {
+                glyph: Glyph.plus;
+                label: I18n.t("make.addAccount");
+                enabled: root.data.signing == -1 && !root.data.looking;
+                clicked => { root.press(MakeAct.sign-in, root.data.accounts.length); }
+            }
+        }
+    }
+
+    DialogSection {
+        title: "Google Flow";
+        hint: I18n.t("make.flowAccountHint");
+        Signed { state: root.data.flow-signed; }
+        Row {
+            Button {
+                label: I18n.t("make.signIn");
+                enabled: root.data.signing == -1 && !root.data.looking;
+                clicked => { root.press(MakeAct.sign-in-flow, 0); }
+            }
+        }
+    }
+
+    DialogSection {
+        title: "Lumean";
+        hint: I18n.t("make.keyHint");
+        if root.data.has-key: Row {
+            Signed { state: 1; }
+            Button {
+                label: I18n.t("make.changeKey");
+                clicked => { root.press(MakeAct.change-key, 0); }
+            }
+        }
+        if !root.data.has-key: HorizontalLayout {
+            spacing: 6px;
+            Field {
+                horizontal-stretch: 1;
+                value: root.data.key;
+                secret: true;
+                placeholder: "lumean_live_…";
+                edited(text) => { root.edited(MakeField.key, text); }
+            }
+            Button {
+                primary: true;
+                label: I18n.t("make.saveCard");
+                enabled: root.data.key != "";
+                clicked => { root.press(MakeAct.keep-key, 0); }
+            }
+        }
+    }
+
+    DialogSection {
+        title: "Instagram";
+        hint: I18n.t("make.instagramHint");
+        Text {
+            text: root.data.instagram == "" ? I18n.t("make.notLooked")
+                : I18n.t1("make.connectedAs", root.data.instagram);
+            color: root.data.instagram == "" ? Theme.fg-muted : Theme.green;
+            font-size: Theme.fs;
+        }
+        Row {
+            Button {
+                glyph: Glyph.reset;
+                label: I18n.t("make.look");
+                enabled: root.data.doing == "";
+                clicked => { root.press(MakeAct.out-load, 0); }
+            }
+        }
+        if root.data.doing != "" && !root.data.looking && root.data.signing == -1: Moving { }
+    }
+}
+
+export component ClaudePage inherits VerticalLayout {
+    in property <MakeData> data;
+    property <bool> sure;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+
+    DialogSection {
+        first: true;
+        title: I18n.t("make.myRules");
+        hint: I18n.t("make.myRulesHint");
+        Dictated {
+            data: root.data;
+            field: Spoken.instruction;
+            value: root.data.instruction;
+            box-height: 260px;
+            edited(text) => { root.edited(MakeField.instruction, text); }
+            press(act, row) => { root.press(act, row); }
+        }
+    }
+
+    DialogSection {
+        title: I18n.t("make.models");
+        hint: I18n.t("make.modelsHint");
+        DialogRow {
+            label: I18n.t("make.modelWrite");
+            SceneSelect {
+                options: root.data.models;
+                value: root.data.model-write;
+                chosen(index) => { root.chose(MakePick.model-write, index); }
+            }
+        }
+        DialogRow {
+            label: I18n.t("make.modelLook");
+            SceneSelect {
+                options: root.data.models;
+                value: root.data.model-look;
+                chosen(index) => { root.chose(MakePick.model-look, index); }
+            }
+        }
+        DialogRow {
+            label: I18n.t("make.modelSmall");
+            SceneSelect {
+                options: root.data.models;
+                value: root.data.model-small;
+                chosen(index) => { root.chose(MakePick.model-small, index); }
+            }
+        }
+    }
+
+    DialogSection {
+        title: I18n.t("make.skills");
+        hint: I18n.t("make.skillsHint");
+        Row {
+            Button {
+                glyph: Glyph.reset;
+                label: I18n.t("make.fetchSkills");
+                clicked => { root.press(MakeAct.fetch-skills, 0); }
+            }
+            Button {
+                glyph: Glyph.folder;
+                label: I18n.t("make.showFile");
+                clicked => { root.press(MakeAct.show-skills, 0); }
+            }
+        }
+        DialogRow {
+            label: I18n.t("make.skill");
+            SceneSelect {
+                options: root.data.skills;
+                value: root.data.skill;
+                placeholder: I18n.t("make.chooseSkill");
+                chosen(index) => {
+                    root.sure = false;
+                    root.chose(MakePick.skill, index);
+                }
+            }
+        }
+        if root.data.skill >= 0: DialogRow {
+            label: I18n.t("make.givenTo");
+            SceneSelect {
+                options: root.data.places;
+                value: root.data.skill-place;
+                chosen(index) => { root.chose(MakePick.skill-place, index); }
+            }
+        }
+        if root.data.skill >= 0: Dictated {
+            data: root.data;
+            field: Spoken.skill;
+            value: root.data.skill-text;
+            box-height: 240px;
+            edited(text) => { root.edited(MakeField.skill-text, text); }
+            press(act, row) => { root.press(act, row); }
+            Button {
+                primary: true;
+                label: I18n.t("make.saveCard");
+                clicked => { root.press(MakeAct.save-skill, 0); }
+            }
+            Button {
+                glyph: Glyph.trash;
+                danger: root.sure;
+                label: root.sure ? I18n.t("make.removeSure") : I18n.t("make.remove");
+                clicked => {
+                    if (root.sure) {
+                        root.sure = false;
+                        root.press(MakeAct.remove-skill, 0);
+                    } else {
+                        root.sure = true;
+                    }
+                }
+            }
+        }
+    }
+
+    DialogSection {
+        title: I18n.t("make.stepRules");
+        hint: I18n.t("make.stepRulesHint");
+        DialogRow {
+            label: I18n.t("make.step");
+            SceneSelect {
+                options: root.data.steps;
+                value: root.data.rule-step;
+                chosen(index) => { root.chose(MakePick.rule-step, index); }
+            }
+        }
+        Dictated {
+            data: root.data;
+            field: Spoken.step-rule;
+            value: root.data.step-rule;
+            box-height: 200px;
+            edited(text) => { root.edited(MakeField.step-rule, text); }
+            press(act, row) => { root.press(act, row); }
+            if root.data.step-rule-own: Button {
+                label: I18n.t("make.resetStep");
+                clicked => { root.press(MakeAct.reset-step, 0); }
+            }
+        }
+    }
+}

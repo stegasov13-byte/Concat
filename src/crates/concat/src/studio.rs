@@ -1022,8 +1022,6 @@ same_with_models! {
     same_export: crate::ui::ExportData => resolutions, rates, rate_details;
     same_settings: crate::ui::SettingsData => shortcuts;
     same_relink: crate::ui::RelinkData => items;
-    same_make: crate::ui::MakeData => chat, photo_models, photo_ratios, photo_sizes, voices,
-        account_names, accounts, jobs, cards, pictures, clip_models, clip_sizes;
     same_scene: crate::ui::SceneData => models, ratios, resolutions, links, choices, findings;
     same_start: crate::ui::StartData => rate_options;
     same_captions: crate::ui::CaptionsSheetData => sources;

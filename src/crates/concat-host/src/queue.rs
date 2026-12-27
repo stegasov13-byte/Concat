@@ -6,7 +6,8 @@
 //! The list is a file, written before anything is sent and after every
 //! change, so that a crash, a closed lid or a pulled plug costs nothing:
 //! what was sent is waited for and never sent again, what was not is still
-//! waiting. One order that fails is marked and the next goes on; only what
+//! waiting. One is out at a time, but for pictures that are paid for, which
+//! the site makes side by side. One order that fails is marked and the next goes on; only what
 //! would fail every one of them the same way - no browser, nobody signed
 //! in - stops the list.
 //!
@@ -15,14 +16,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::browser::Browser;
-use crate::dreamina::{Dreamina, Made, Order, SiteError};
+use crate::browser::{Browser, SignIn};
+use crate::dreamina::{Dreamina, Found, Made, Order, SiteError};
 
 /// A person's account on Dreamina.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,9 @@ pub struct Account {
     /// The credits it had when last looked at.
     #[serde(default)]
     pub credits: Option<u32>,
+    /// Somebody was signed in to it when last looked at.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 /// How far an order has got.
@@ -87,6 +91,9 @@ pub struct Job {
     /// What came of it.
     #[serde(default)]
     pub files: Vec<PathBuf>,
+    /// What the site calls that.
+    #[serde(default)]
+    pub made: Vec<String>,
     /// The files are in the project.
     #[serde(default)]
     pub placed: bool,
@@ -101,6 +108,12 @@ struct Book {
     #[serde(default)]
     last: u64,
 }
+
+/// How many paid pictures are out at once.
+const ABREAST: usize = 8;
+
+/// How long one is waited for before it is given up.
+const PATIENCE: u64 = 6 * 3600;
 
 /// What the list says while it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,9 +227,107 @@ impl Queue {
             book.accounts.push(Account {
                 name: name.to_owned(),
                 folder: format!("account-{}", book.last),
-                credits: None,
+                ..Account::default()
             });
         })
+    }
+
+    /// A name for the next account that none has.
+    pub fn free_account(&self) -> String {
+        let accounts = self.accounts();
+        (1..)
+            .map(|number| format!("Dreamina {number}"))
+            .find(|name| accounts.iter().all(|held| held.name != *name))
+            .unwrap_or_default()
+    }
+
+    /// Whether an order of `account` is still to be sent or is out.
+    pub fn busy(&self, account: &str) -> bool {
+        self.jobs()
+            .iter()
+            .any(|job| job.account == account && matches!(job.state, State::Waiting | State::Sent))
+    }
+
+    /// Takes `account` off the list, and what its browser kept with it. The
+    /// account on the site itself stays as it is. Refused while one of its
+    /// orders is under way.
+    pub fn remove_account(&self, account: &str) -> Result<bool, SiteError> {
+        if self.busy(account) {
+            return Ok(false);
+        }
+        let Some(folder) = self.profile(account) else {
+            return Ok(false);
+        };
+        // Its window first: it writes into the folder on its way out.
+        let held = lock(&self.browsers).remove(&folder);
+        if let Some(held) = held {
+            *lock(&held) = None;
+        }
+        self.change(|book| book.accounts.retain(|held| held.name != account))?;
+        // Only ever a folder made for an account.
+        if folder.starts_with("account-") && !folder.contains(['/', '\\']) {
+            let _ = std::fs::remove_dir_all(self.folder.join(folder));
+        }
+        Ok(true)
+    }
+
+    /// Calls `account` `name` from now on; nothing happens when another is
+    /// called that.
+    pub fn rename_account(&self, account: &str, name: &str) -> Result<(), SiteError> {
+        let name = name.trim();
+        self.change(|book| {
+            if name.is_empty() || book.accounts.iter().any(|held| held.name == name) {
+                return;
+            }
+            for held in &mut book.accounts {
+                if held.name == account {
+                    held.name = name.to_owned();
+                }
+            }
+            for job in &mut book.jobs {
+                if job.account == account {
+                    job.account = name.to_owned();
+                }
+            }
+        })
+    }
+
+    fn profile(&self, account: &str) -> Option<String> {
+        lock(&self.book)
+            .accounts
+            .iter()
+            .find(|held| held.name == account)
+            .map(|held| held.folder.clone())
+    }
+
+    /// Opens an ordinary window for the person to sign in to `account`,
+    /// and waits until they close it or `done` is raised. The window that
+    /// does the work is on the same profile and opens signed in.
+    pub fn sign_in(&self, account: &str, done: &AtomicBool) -> Result<(), SiteError> {
+        let folder = self.profile(account).ok_or(SiteError::SignedOut)?;
+        self.sign_in_to(&folder, &Dreamina::home(), done)
+    }
+
+    /// [`Queue::sign_in`] by the profile's folder.
+    pub fn sign_in_to(&self, folder: &str, url: &str, done: &AtomicBool) -> Result<(), SiteError> {
+        let held = Arc::clone(lock(&self.browsers).entry(folder.to_owned()).or_default());
+        let mut held = lock(&held);
+        // Two on one profile will not start.
+        *held = None;
+        let mut window = SignIn::open(&self.folder.join(folder), url)?;
+        while !window.closed() && !done.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Ok(())
+    }
+
+    /// Closes every window there is, those at work excepted.
+    pub fn close_windows(&self) {
+        for held in lock(&self.browsers).values() {
+            if let Ok(mut browser) = held.try_lock() {
+                *browser = None;
+            }
+        }
     }
 
     /// Adds `job` at the end, and returns its number.
@@ -268,12 +379,7 @@ impl Queue {
         account: &str,
         work: impl FnOnce(&mut Browser) -> Result<T, SiteError>,
     ) -> Result<T, SiteError> {
-        let folder = lock(&self.book)
-            .accounts
-            .iter()
-            .find(|held| held.name == account)
-            .map(|held| held.folder.clone())
-            .ok_or(SiteError::SignedOut)?;
+        let folder = self.profile(account).ok_or(SiteError::SignedOut)?;
         self.in_profile(&folder, &Dreamina::home(), work)
     }
 
@@ -302,13 +408,22 @@ impl Queue {
     /// that somebody is signed in to it.
     pub fn look(&self, account: &str, cancel: &AtomicBool) -> Result<Option<u32>, SiteError> {
         let credits =
-            self.with_browser(account, |browser| Dreamina::new(browser, cancel).balance())?;
+            self.with_browser(account, |browser| Dreamina::new(browser, cancel).balance());
+        let signed = match &credits {
+            Ok(_) => Some(true),
+            Err(SiteError::SignedOut) => Some(false),
+            // A page that did not load says nothing about it.
+            Err(_) => None,
+        };
         self.change(|book| {
-            if let Some(held) = book.accounts.iter_mut().find(|held| held.name == account) {
-                held.credits = credits;
+            if let Some(held) = book.accounts.iter_mut().find(|held| held.name == account)
+                && let Some(signed) = signed
+            {
+                held.signed = signed;
+                held.credits = credits.clone().unwrap_or_default();
             }
         })?;
-        Ok(credits)
+        credits
     }
 
     /// Runs the list to its end: what is out is waited for first, then the
@@ -335,21 +450,26 @@ impl Queue {
             self.look(account, cancel)?;
             report(Report::Changed);
         }
-        while let Some(job) = next(&self.jobs()) {
-            match self.work(&job, cancel, report) {
-                Ok(files) => {
-                    self.change_job(job.id, |job| {
-                        job.state = State::Done;
-                        job.files = files;
-                    })?;
-                    report(Report::Done(job.id));
+        let mut round = 0_u32;
+        loop {
+            match next(&self.jobs()) {
+                Move::Send(job) => {
+                    let sent = self.send(&job, cancel);
+                    self.settle(job.id, sent, report)?;
                 }
-                // What is out stays out, what is not stays in the line.
-                Err(error) if error.stops_all() => return Err(error),
-                Err(error) => {
-                    self.change_job(job.id, |job| job.state = State::Failed(error))?;
-                    report(Report::Failed(job.id));
+                Move::Look(jobs) => {
+                    round += 1;
+                    for job in jobs {
+                        let found = self.look_for(&job, round, cancel);
+                        self.settle(job.id, found, report)?;
+                    }
+                    // Whatever is still out needs its time; what was added
+                    // meanwhile is sent on the next turn.
+                    if self.jobs().iter().any(|job| job.state == State::Sent) {
+                        wait(Duration::from_secs(25), cancel)?;
+                    }
                 }
+                Move::Rest => break,
             }
         }
         // The credits after it all.
@@ -359,68 +479,163 @@ impl Queue {
         Ok(())
     }
 
-    fn work(
+    /// Notes how it went with an order: what is out stays out, what is not
+    /// stays in the line, and only what stops them all is returned.
+    fn settle(
+        &self,
+        id: u64,
+        came: Result<Option<Found>, SiteError>,
+        report: &dyn Fn(Report),
+    ) -> Result<(), SiteError> {
+        match came {
+            Ok(None) => report(Report::Changed),
+            Ok(Some(found)) => {
+                self.change_job(id, |job| {
+                    job.state = State::Done;
+                    job.files = found.files;
+                    job.made = found.ids;
+                })?;
+                report(Report::Done(id));
+            }
+            Err(error) if error.stops_all() => return Err(error),
+            Err(error) => {
+                self.change_job(id, |job| job.state = State::Failed(error))?;
+                report(Report::Failed(id));
+            }
+        }
+        Ok(())
+    }
+
+    fn send(&self, job: &Job, cancel: &AtomicBool) -> Result<Option<Found>, SiteError> {
+        self.with_browser(&job.account, |browser| {
+            let mut unwritten = None;
+            let sent = Dreamina::new(browser, cancel).send(&job.order, &mut |known| {
+                let written = self.change_job(job.id, |job| match known {
+                    Some(known) => {
+                        job.state = State::Sent;
+                        job.known = known;
+                        job.sent = now();
+                    }
+                    None => {
+                        job.state = State::Waiting;
+                        job.known.clear();
+                        job.sent = 0;
+                    }
+                });
+                let failed = written.is_err();
+                if let Err(error) = written {
+                    unwritten = Some(error);
+                }
+                !failed
+            });
+            if let Some(error) = unwritten {
+                return Err(error);
+            }
+            let sent = sent?;
+            self.change_job(job.id, |job| {
+                job.cost = sent.cost;
+                job.page = sent.page;
+            })?;
+            Ok(None)
+        })
+    }
+
+    /// Looks once whether what `job` asked for is there.
+    fn look_for(
         &self,
         job: &Job,
+        round: u32,
         cancel: &AtomicBool,
-        report: &dyn Fn(Report),
-    ) -> Result<Vec<PathBuf>, SiteError> {
-        self.with_browser(&job.account, |browser| {
+    ) -> Result<Option<Found>, SiteError> {
+        // What came of the other orders is not this one's, even when it was
+        // asked for in the same words.
+        let taken: Vec<String> = self
+            .jobs()
+            .into_iter()
+            .filter(|held| held.id != job.id)
+            .flat_map(|held| held.made)
+            .collect();
+        let found = self.with_browser(&job.account, |browser| {
             let mut site = Dreamina::new(browser, cancel);
-            if job.state == State::Waiting {
-                let mut unwritten = None;
-                let sent = site.send(&job.order, &mut |known| {
-                    let written = self.change_job(job.id, |job| match known {
-                        Some(known) => {
-                            job.state = State::Sent;
-                            job.known = known;
-                            job.sent = now();
-                        }
-                        None => {
-                            job.state = State::Waiting;
-                            job.known.clear();
-                            job.sent = 0;
-                        }
-                    });
-                    let failed = written.is_err();
-                    if let Err(error) = written {
-                        unwritten = Some(error);
-                    }
-                    !failed
-                });
-                if let Some(error) = unwritten {
-                    return Err(error);
-                }
-                let sent = sent?;
-                self.change_job(job.id, |job| {
-                    job.cost = sent.cost;
-                    job.page = sent.page;
-                })?;
-                report(Report::Changed);
+            // What the site says of it is on the page it was sent from, and
+            // going there each time would only wear it out.
+            if round.is_multiple_of(5)
+                && let Some(why) = site.refused(&job.page)?
+            {
+                return Err(SiteError::Rejected(why));
             }
-            // As it was written down, not as it was handed over.
-            let Some(job) = self.jobs().into_iter().find(|held| held.id == job.id) else {
-                return Err(SiteError::Cancelled);
-            };
+            let mut others = taken;
             site.collect(
                 &job.order,
                 &job.known,
-                &job.page,
-                Duration::from_secs(now().saturating_sub(job.sent)),
+                &mut others,
                 &job.folder,
                 &crate::projects::folder_name(&job.name),
             )
-        })
+        });
+        match found {
+            Ok(None) if now().saturating_sub(job.sent) > PATIENCE => Err(SiteError::Never),
+            Err(error @ (SiteError::Rejected(_) | SiteError::File(_) | SiteError::Damaged(_))) => {
+                Err(error)
+            }
+            Err(error) if !error.stops_all() => {
+                // The network gone for a while does not lose what is made.
+                log::info!("queue: the library did not open: {error:?}");
+                if now().saturating_sub(job.sent) > PATIENCE {
+                    return Err(SiteError::Never);
+                }
+                Ok(None)
+            }
+            found => found,
+        }
     }
 }
 
-/// The next order to work on: one that is out before one that waits, since
-/// only one is out at a time.
-fn next(jobs: &[Job]) -> Option<Job> {
-    jobs.iter()
-        .find(|job| job.state == State::Sent)
-        .or_else(|| jobs.iter().find(|job| job.state == State::Waiting))
-        .cloned()
+fn wait(length: Duration, cancel: &AtomicBool) -> Result<(), SiteError> {
+    let until = std::time::Instant::now() + length;
+    while std::time::Instant::now() < until {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SiteError::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// What the list does next.
+#[derive(Debug, PartialEq)]
+enum Move {
+    /// Send this one.
+    Send(Box<Job>),
+    /// Look whether these are there.
+    Look(Vec<Job>),
+    /// Nothing is left.
+    Rest,
+}
+
+/// Whether `job` need not wait for the one before it: pictures that are
+/// paid for are made at once, however many are out.
+fn swift(job: &Job) -> bool {
+    job.order.made == Made::Image && job.order.pays()
+}
+
+/// The next thing to do. One order is out at a time, but for the pictures
+/// that are paid for.
+fn next(jobs: &[Job]) -> Move {
+    let out: Vec<&Job> = jobs.iter().filter(|job| job.state == State::Sent).collect();
+    let mut waiting = jobs.iter().filter(|job| job.state == State::Waiting);
+    let send = if out.is_empty() {
+        waiting.next()
+    } else if out.len() < ABREAST && out.iter().all(|job| swift(job)) {
+        waiting.find(|job| swift(job))
+    } else {
+        None
+    };
+    match send {
+        Some(job) => Move::Send(Box::new(job.clone())),
+        None if out.is_empty() => Move::Rest,
+        None => Move::Look(out.into_iter().cloned().collect()),
+    }
 }
 
 /// Whether a picture or a clip is what `job` makes.
@@ -471,10 +686,52 @@ mod tests {
         out.state = State::Sent;
         let mut failed = job("failed");
         failed.state = State::Failed(SiteError::Never);
-        let jobs = [failed.clone(), job("waits"), out];
-        assert_eq!(next(&jobs).expect("one").name, "out");
-        assert_eq!(next(&jobs[..2]).expect("one").name, "waits");
-        assert!(next(&[failed]).is_none());
+        let jobs = [failed.clone(), job("waits"), out.clone()];
+        assert_eq!(next(&jobs), Move::Look(vec![out]));
+        assert_eq!(next(&jobs[..2]), Move::Send(Box::new(job("waits"))));
+        assert_eq!(next(&[failed]), Move::Rest);
+    }
+
+    #[test]
+    fn paid_pictures_go_out_together_and_nothing_else_does() {
+        let paid = |name: &str| {
+            let mut job = job(name);
+            job.order.made = Made::Image;
+            job.order.limit = 40;
+            job.order.fast = true;
+            job
+        };
+        let mut out = paid("out");
+        out.state = State::Sent;
+        let jobs = [out.clone(), job("free"), paid("paid")];
+        assert_eq!(next(&jobs), Move::Send(Box::new(paid("paid"))));
+        assert_eq!(next(&jobs[..2]), Move::Look(vec![out.clone()]));
+        let mut free = job("free");
+        free.state = State::Sent;
+        let jobs = [free, out, paid("paid")];
+        assert!(matches!(next(&jobs), Move::Look(jobs) if jobs.len() == 2));
+        let mut many: Vec<Job> = (0..ABREAST).map(|_| jobs[1].clone()).collect();
+        many.push(paid("one more"));
+        assert!(matches!(next(&many), Move::Look(_)));
+    }
+
+    #[test]
+    fn an_account_is_renamed_with_its_orders_and_removed_without_any() {
+        let folder = folder("accounts");
+        let queue = Queue::open(&folder);
+        queue.add_account("one").expect("written");
+        let mut order = job("clip");
+        order.account = "one".into();
+        let id = queue.add(order).expect("written");
+        queue.rename_account("one", "two").expect("written");
+        assert_eq!(queue.jobs()[0].account, "two");
+        assert!(!queue.remove_account("two").expect("written"));
+        queue.remove(id).expect("written");
+        std::fs::create_dir_all(folder.join("account-1")).expect("folder");
+        assert!(queue.remove_account("two").expect("written"));
+        assert!(queue.accounts().is_empty() && !folder.join("account-1").exists());
+        assert_eq!(queue.free_account(), "Dreamina 1");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

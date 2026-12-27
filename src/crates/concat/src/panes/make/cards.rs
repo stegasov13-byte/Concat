@@ -4,20 +4,15 @@
 //! What Claude prepares for a step, card by card, and what becomes of a
 //! card once the person approves it.
 //!
-//! Accepting a step has Claude write the cards of the next. Approving a
+//! Claude writes the cards of a step when it is its turn. Approving a
 //! card is all there is to do: a picture and a clip go onto the queue and
 //! the queue runs, a voice is spoken. A card that is made from others waits
 //! until they are there.
 
 use super::*;
-use concat_host::dreamina::free_name;
+use concat_host::dreamina::{Dreamina, free_name, image_free, image_ratios, image_sizes};
 use concat_host::projects::folder_name;
 use concat_host::scene::{Reference, Settings};
-
-use crate::ui::{MakeCardRow, MakePictureRow};
-
-/// The widest a picture of a card is shown, in pixels.
-const SHOWN: u32 = 240;
 
 /// How far a card has got.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +25,26 @@ pub(super) enum Progress {
     Done,
     /// It came to nothing: why.
     Failed(String),
+}
+
+/// Asked about before anything that costs goes out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Confirm {
+    /// These cards, for about so many credits in all.
+    Cards(Vec<u64>, u32),
+    /// The clip, to where everybody sees it.
+    Publish,
+}
+
+/// What helps a card that came to nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Remedy {
+    /// Signing in to the account.
+    SignIn,
+    /// Paying for it.
+    Pay,
+    /// Another size, by its place in the list.
+    Size(usize),
 }
 
 /// Why a card cannot be started yet.
@@ -72,20 +87,51 @@ fn may_start(jobs: &[Job], started: &[u64]) -> bool {
 }
 
 impl MakePane {
-    fn jobs(&self) -> Vec<Job> {
+    pub(super) fn jobs(&self) -> Vec<Job> {
         self.queue
             .as_ref()
             .map(|queue| queue.jobs())
             .unwrap_or_default()
     }
 
-    /// The card in `row`, when its step is the one being worked on.
-    fn open_card(&self, row: usize) -> Option<&Card> {
-        self.steps
-            .cards
-            .get(row)
-            .filter(|card| card.step == self.steps.current() as usize)
-            .filter(|_| self.steps.open_to(self.steps.current()))
+    /// What helps `card`, when something is known to.
+    pub(super) fn remedy(&self, card: &Card, jobs: &[Job]) -> Option<Remedy> {
+        let job = jobs.iter().find(|job| Some(job.id) == card.job)?;
+        let State::Failed(error) = &job.state else {
+            return None;
+        };
+        match error {
+            SiteError::SignedOut => Some(Remedy::SignIn),
+            SiteError::Costs(_, 0) => Some(Remedy::Pay),
+            SiteError::NoOption(_) | SiteError::Wrong(Wrong::Shape)
+                if job.order.made == Made::Image =>
+            {
+                let sizes = image_sizes(&job.order.model);
+                let other = sizes
+                    .iter()
+                    .position(|size| *size == "2K")
+                    .filter(|_| job.order.resolution != "2K")?;
+                Some(Remedy::Size(other))
+            }
+            _ => None,
+        }
+    }
+
+    /// Takes the card `id` away, and its order with it when that is not
+    /// out. What was made for it stays in the project.
+    pub(super) fn take_card(&mut self, id: u64) -> Option<Card> {
+        let at = self.steps.cards.iter().position(|card| card.id == id)?;
+        let card = self.steps.cards.remove(at);
+        self.drop_order(&card);
+        Some(card)
+    }
+
+    fn drop_order(&self, card: &Card) {
+        if let (Some(queue), Some(job)) = (&self.queue, card.job)
+            && let Err(error) = queue.remove(job)
+        {
+            log::warn!("make: an order stays on the list: {error:?}");
+        }
     }
 
     // ── Claude writes ──
@@ -101,39 +147,25 @@ impl MakePane {
             .collect()
     }
 
-    /// Has Claude write the story from the idea in its field.
-    pub(super) fn write_story(&mut self, studio: &mut Studio) {
-        if self.thinking.is_some()
-            || !self.steps.open_to(Step::Story)
-            || self.steps.story.trim().is_empty()
-        {
-            return;
-        }
-        // The idea goes along in words, so it stays in the chat.
-        let was = std::mem::replace(
-            &mut self.question,
-            tf("make.askStory", &[&self.steps.story.trim()]),
-        );
-        self.ask(studio);
-        self.question = was;
-        self.taking = self.thinking.is_some();
-    }
-
-    /// Has Claude write the cards of the step being worked on; or only
-    /// `card` anew, with the person's note.
+    /// Has Claude write the cards of the step looked at; or only one of
+    /// them anew, with the person's note.
     pub(super) fn prepare(&mut self, only: Option<(u64, String)>, studio: &mut Studio) {
-        let step = self.steps.current();
+        let step = self.viewed();
         if self.thinking.is_some()
             || self.project.is_none()
-            || !self.steps.open_to(step)
-            || matches!(step, Step::Story | Step::Montage)
+            || !step.has_cards()
+            || only.is_none() && self.steps.accepted(step)
         {
             return;
         }
-        let Some(mut topic) = self.topic(studio) else {
+        // The prompts are written for the network, which the person names.
+        if step == Step::Video && self.steps.network.is_empty() {
+            self.trouble(t("scene.chooseModel"), studio);
             return;
-        };
+        }
+        let mut topic = self.topic(step, "", studio);
         topic.clip = None;
+        self.live.clear();
         let named = only.as_ref().and_then(|(id, note)| {
             let card = self.steps.cards.iter().find(|card| card.id == *id)?;
             Some((card.name.clone(), note.clone()))
@@ -149,7 +181,9 @@ impl MakePane {
             let only = named
                 .as_ref()
                 .map(|(name, note)| (name.as_str(), note.as_str()));
-            let found = eyes::plan(step, &topic, only, &made, &language, &cancel);
+            let found = eyes::plan(step, &topic, only, &made, &language, &cancel, &|so_far| {
+                tell(MakeMsg::Live(run, so_far));
+            });
             tell(MakeMsg::Prepared {
                 run,
                 step,
@@ -171,24 +205,35 @@ impl MakePane {
     ) {
         self.thinking = None;
         self.preparing = false;
+        let said = std::mem::take(&mut self.live);
         let cards = match found {
             Ok(cards) => cards,
             Err(error) => {
                 self.signed_out = error == EyesError::SignedOut;
                 if let Some(said) = eyes_trouble(&error) {
-                    studio.notify(&said, true);
+                    self.trouble(said, studio);
                 }
                 return;
             }
         };
         self.signed_out = false;
-        // Accepted while Claude wrote: what is accepted stays as it is.
-        if !self.steps.open_to(step) {
-            return;
-        }
         match only {
+            // Accepted while Claude wrote: what is accepted stays as it is.
+            None if self.steps.accepted(step) => return,
             None => {
-                self.steps.prepare(step, cards);
+                let jobs = self.jobs();
+                self.steps.prepare(step, cards, &|job| {
+                    jobs.iter()
+                        .any(|held| held.id == job && !matches!(held.state, State::Failed(_)))
+                });
+                self.cards_are_there(
+                    step,
+                    if said.trim().is_empty() {
+                        t("make.toApprove")
+                    } else {
+                        said
+                    },
+                );
                 self.editing = None;
                 if step == Step::Voice && self.has_key && self.voices.is_none() {
                     self.read_voices();
@@ -199,6 +244,8 @@ impl MakePane {
                     card.text = new.text;
                     card.uses = new.uses;
                     card.seconds = new.seconds;
+                    card.files.clear();
+                    card.job = None;
                     if self.editing == Some(id) {
                         self.editing = None;
                     }
@@ -213,9 +260,10 @@ impl MakePane {
 
     pub(super) fn press_card(&mut self, act: MakeAct, row: i32, studio: &mut Studio) {
         let row = usize::try_from(row).unwrap_or(usize::MAX);
+        self.confirm = None;
         // A picture's press carries which of the card's it is.
         if act == MakeAct::CardPicture {
-            if let Some(id) = self.open_card(row / 100).map(|card| card.id)
+            if let Some(id) = self.steps.cards.get(row / 100).map(|card| card.id)
                 && let Some(card) = self.steps.card(id)
             {
                 card.chosen = row % 100;
@@ -223,10 +271,50 @@ impl MakePane {
             }
             return;
         }
-        let Some(card) = self.open_card(row).cloned() else {
+        let Some(card) = self.steps.cards.get(row).cloned() else {
             return;
         };
+        self.view = card.step;
         match act {
+            MakeAct::CardRemove => {
+                self.take_card(card.id);
+                self.save(studio);
+            }
+            MakeAct::CardCancel => self.cancel_card(&card, studio),
+            MakeAct::CardRemedy => {
+                match self.remedy(&card, &self.jobs()) {
+                    Some(Remedy::SignIn) => {
+                        self.press_settings(MakeAct::OpenAccounts, 0, studio);
+                        return;
+                    }
+                    Some(Remedy::Pay) => {
+                        let choice = if card.step == Step::Video as usize {
+                            &mut self.clip
+                        } else {
+                            &mut self.photo
+                        };
+                        choice.mode = 1;
+                        if choice.limit == 0 {
+                            self.trouble(t("make.setLimit"), studio);
+                            return;
+                        }
+                    }
+                    Some(Remedy::Size(at)) => self.photo.size = at,
+                    None => {}
+                }
+                self.approve(card.id);
+                self.save(studio);
+                self.pump(studio);
+            }
+            MakeAct::CardKeep => self.keep_card(&card, studio),
+            MakeAct::CardShelf => self.open_shelf(Some(card.id)),
+            MakeAct::CardPlay => {
+                if let Some(file) = card.file()
+                    && let Err(error) = crate::platform::open_link(&file.to_string_lossy())
+                {
+                    self.trouble(error, studio);
+                }
+            }
             MakeAct::CardApprove => {
                 self.approve(card.id);
                 self.save(studio);
@@ -264,7 +352,7 @@ impl MakePane {
                 let id = card.id;
                 let (title, extensions): (String, &'static [&'static str]) =
                     match Step::ALL.get(card.step) {
-                        Some(Step::Photo) => (t("scene.choosePicture"), IMAGES),
+                        Some(Step::People | Step::Publish) => (t("scene.choosePicture"), IMAGES),
                         Some(Step::Voice) => (t("scene.chooseSound"), SOUNDS),
                         _ => (t("make.chooseClip"), &["mp4", "mov", "webm", "mkv"]),
                     };
@@ -282,6 +370,28 @@ impl MakePane {
         }
     }
 
+    /// Stops what is under way for `card`. What the site has already is
+    /// made there all the same; it is only not waited for.
+    fn cancel_card(&mut self, card: &Card, studio: &mut Studio) {
+        self.drop_order(card);
+        if let Some(held) = self.steps.card(card.id) {
+            held.approved = false;
+            held.job = None;
+        }
+        if self.flow_card == Some(card.id) {
+            self.flow_card = None;
+            if let Some(cancel) = &self.flow {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        if card.step == Step::Voice as usize
+            && let Some(cancel) = &self.speaking
+        {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.save(studio);
+    }
+
     /// Writes down what was typed over a card; false when nothing is open.
     fn keep_edit(&mut self, studio: &mut Studio) -> bool {
         let (text, seconds) = (self.card_text.trim().to_owned(), self.card_seconds);
@@ -291,6 +401,14 @@ impl MakePane {
         if text.is_empty() {
             return false;
         }
+        // Other words want another picture; the one there is stays in the
+        // project.
+        if card.text != text || card.seconds != seconds {
+            card.files.clear();
+            card.chosen = 0;
+            card.job = None;
+            card.why.clear();
+        }
         card.text = text;
         card.seconds = seconds;
         self.editing = None;
@@ -298,7 +416,7 @@ impl MakePane {
         true
     }
 
-    fn approve(&mut self, id: u64) {
+    pub(super) fn approve(&mut self, id: u64) {
         let jobs = self.jobs();
         let Some(card) = self.steps.card(id) else {
             return;
@@ -317,26 +435,151 @@ impl MakePane {
         }
     }
 
-    pub(super) fn approve_all(&mut self, studio: &mut Studio) {
-        let step = self.steps.current();
-        if !self.steps.open_to(step) {
-            return;
-        }
+    /// The cards of the step looked at that are still to be made.
+    pub(super) fn open_cards(&self) -> Vec<&Card> {
         let jobs = self.jobs();
-        let ids: Vec<u64> = self
-            .steps
+        self.steps
             .cards
             .iter()
             .filter(|card| {
-                card.step == step as usize && progress(card, &jobs) == Progress::Proposed
+                card.step == self.view
+                    && matches!(
+                        progress(card, &jobs),
+                        Progress::Proposed | Progress::Failed(_)
+                    )
             })
-            .map(|card| card.id)
-            .collect();
+            .collect()
+    }
+
+    /// Whether what the step looked at makes is paid for whatever it is.
+    fn pays(&self) -> bool {
+        match self.viewed() {
+            Step::People | Step::Publish => self.site == 0 && self.photo.mode == 1,
+            Step::Video => self.clip.mode == 1,
+            _ => false,
+        }
+    }
+
+    /// Everything that is open, at once: said first what it comes to, when
+    /// it is paid for.
+    pub(super) fn approve_all(&mut self, studio: &mut Studio) {
+        if self.pays() {
+            self.ask_first(studio);
+            return;
+        }
+        let ids = self.open_cards().iter().map(|card| card.id).collect();
+        self.approve_these(ids, studio);
+    }
+
+    fn approve_these(&mut self, ids: Vec<u64>, studio: &mut Studio) {
         for id in ids {
             self.approve(id);
         }
         self.save(studio);
         self.pump(studio);
+    }
+
+    /// Asks whether to go on, with the number and the price; which is asked
+    /// of the site first when it is not known.
+    pub(super) fn ask_first(&mut self, studio: &mut Studio) {
+        let ids: Vec<u64> = self.open_cards().iter().map(|card| card.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        match self.price() {
+            Some(total) => self.confirm = Some(Confirm::Cards(ids, total)),
+            None => self.quote(studio),
+        }
+    }
+
+    pub(super) fn confirmed(&mut self, studio: &mut Studio) {
+        match self.confirm.take() {
+            Some(Confirm::Cards(ids, _)) => self.approve_these(ids, studio),
+            Some(Confirm::Publish) => self.publish(studio),
+            None => {}
+        }
+    }
+
+    /// An order as `card` would be sent, for its price: without its files,
+    /// which do not change it.
+    fn order_of(&self, card: &Card) -> Result<Order, String> {
+        if card.step == Step::Video as usize {
+            let settings = self.clip_settings(card)?;
+            return Ok(Order {
+                made: Made::Video,
+                model: settings.model,
+                prompt: card.text.clone(),
+                ratio: settings.ratio,
+                resolution: settings.resolution,
+                duration: card.seconds,
+                count: 1,
+                limit: self.clip.most(),
+                fast: true,
+                ..Order::default()
+            });
+        }
+        self.photo_order(card, Vec::new()).map(|order| Order {
+            fast: true,
+            ..order
+        })
+    }
+
+    /// What the cards that are open cost in all, as far as it is known.
+    pub(super) fn price(&self) -> Option<u32> {
+        let cards = self.open_cards();
+        if cards.is_empty() {
+            return None;
+        }
+        cards.iter().try_fold(0u32, |sum, card| {
+            let order = self.order_of(card).ok()?;
+            Some(sum.saturating_add(*self.prices.get(&price_key(&order))?))
+        })
+    }
+
+    /// Asks the site what the first card costs whose price is not known.
+    /// Nothing is sent.
+    pub(super) fn quote(&mut self, studio: &mut Studio) {
+        if self.quoting.is_some() || self.running.is_some() || self.looking {
+            return;
+        }
+        let orders: Result<Vec<Order>, String> = self
+            .open_cards()
+            .into_iter()
+            .map(|card| self.order_of(card))
+            .collect();
+        let order = match orders {
+            Ok(orders) => orders
+                .into_iter()
+                .find(|order| !self.prices.contains_key(&price_key(order))),
+            Err(said) => {
+                self.trouble(said, studio);
+                return;
+            }
+        };
+        let Some(order) = order else { return };
+        let account = match self.account_of() {
+            Ok(account) => account,
+            Err(Held::Say(said)) => {
+                self.trouble(said, studio);
+                return;
+            }
+            Err(Held::Wait) => return,
+        };
+        let Some(queue) = self.queue.clone() else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.quoting = Some(Arc::clone(&cancel));
+        let run = self.run;
+        if !start(move || {
+            let key = price_key(&order);
+            let found = queue.with_browser(&account, |browser| {
+                Dreamina::new(browser, &cancel).quote(&order)
+            });
+            tell(MakeMsg::Quoted { run, key, found });
+        }) {
+            self.quoting = None;
+        }
     }
 
     /// A file of the person's own for a card: a copy of it.
@@ -375,7 +618,7 @@ impl MakePane {
                 }
             });
         if let Err(error) = copied {
-            studio.notify(&error, true);
+            self.trouble(error, studio);
             return;
         }
         self.has_file(id, vec![target], studio);
@@ -418,7 +661,6 @@ impl MakePane {
     /// Starts every approved card that can be. One question at a time: the
     /// first that lacks a choice says so, and nothing after it starts.
     pub(super) fn pump(&mut self, studio: &mut Studio) {
-        let step = self.steps.current();
         let waiting: Vec<Card> = self
             .steps
             .cards
@@ -427,17 +669,12 @@ impl MakePane {
             .cloned()
             .collect();
         for card in waiting {
-            // Its step was accepted or left meanwhile.
-            let begun = if card.step != step as usize || !self.steps.open_to(step) {
-                Err(Held::Say(String::new()))
-            } else {
-                match step {
-                    Step::Photo if self.site == 1 => self.begin_flow(&card, studio),
-                    Step::Photo => self.begin_photo(&card),
-                    Step::Voice => self.begin_voice(&card),
-                    Step::Video => self.begin_clip(&card),
-                    Step::Story | Step::Montage => Err(Held::Say(String::new())),
-                }
+            let begun = match Step::at(card.step) {
+                Step::People | Step::Publish if self.site == 1 => self.begin_flow(&card, studio),
+                Step::People | Step::Publish => self.begin_photo(&card),
+                Step::Voice => self.begin_voice(&card),
+                Step::Video => self.begin_clip(&card),
+                Step::Story | Step::Board | Step::Montage => Err(Held::Say(String::new())),
             };
             match begun {
                 Ok(()) | Err(Held::Wait) => {}
@@ -447,9 +684,7 @@ impl MakePane {
                     for card in &mut self.steps.cards {
                         card.approved &= card.job.is_some();
                     }
-                    if !said.is_empty() {
-                        studio.notify(&said, true);
-                    }
+                    self.trouble(said, studio);
                     break;
                 }
             }
@@ -460,7 +695,7 @@ impl MakePane {
 
     /// Runs the queue for what was approved on the cards.
     pub(super) fn kick(&mut self, studio: &mut Studio) {
-        if self.running.is_some() || self.looking {
+        if self.running.is_some() || self.looking || self.quoting.is_some() {
             return;
         }
         let jobs = self.jobs();
@@ -523,10 +758,8 @@ impl MakePane {
         Ok(files)
     }
 
-    fn account_name(&self) -> Result<String, Held> {
-        self.queue
-            .as_ref()
-            .and_then(|queue| Some(queue.accounts().get(self.account?)?.name.clone()))
+    fn account_of(&self) -> Result<String, Held> {
+        self.account_used()
             .ok_or_else(|| Held::Say(t("make.chooseAccount")))
     }
 
@@ -549,49 +782,66 @@ impl MakePane {
     fn begin_photo(&mut self, card: &Card) -> Result<(), Held> {
         let files = self.files_of(card)?;
         let images = files.into_iter().map(|(_, file)| file).collect();
-        let job = self.photo_job(&card.name, &card.text, images)?;
-        self.order(card, job)
-    }
-
-    /// An order for pictures with what is chosen for them.
-    pub(super) fn photo_job(
-        &self,
-        name: &str,
-        prompt: &str,
-        images: Vec<PathBuf>,
-    ) -> Result<Job, String> {
+        let order = self.photo_order(card, images)?;
         let project = self
             .project
             .clone()
-            .ok_or_else(|| t("sounds.openProjectFirst"))?;
-        let model = self
-            .photo_model
-            .and_then(|at| IMAGE_MODELS.get(at))
-            .ok_or_else(|| t("scene.chooseModel"))?;
-        if self.photo_paid && self.photo_limit == 0 {
-            return Err(t("make.setLimit"));
-        }
-        let account = self.account_name().map_err(|_| t("make.chooseAccount"))?;
-        Ok(Job {
-            name: folder_name(name),
-            account,
-            order: Order {
-                made: Made::Image,
-                model: (*model).to_owned(),
-                prompt: prompt.trim().to_owned(),
-                ratio: RATIOS
-                    .get(self.photo_ratio)
-                    .unwrap_or(&RATIOS[0])
-                    .to_string(),
-                resolution: SIZES.get(self.photo_size).unwrap_or(&SIZES[2]).to_string(),
-                count: self.photo_count.clamp(1, 8),
-                images,
-                limit: if self.photo_paid { self.photo_limit } else { 0 },
-                ..Order::default()
-            },
+            .ok_or_else(|| Held::Say(t("sounds.openProjectFirst")))?;
+        let job = Job {
+            name: folder_name(&card.name),
+            account: self.account_of()?,
+            order,
             folder: project.join("generated"),
             project: project.to_string_lossy().into_owned(),
             ..Job::default()
+        };
+        self.order(card, job)
+    }
+
+    /// The shape a picture of `kind` has, unless the person chose one: a
+    /// sheet and a place lie down, the rest is as the film.
+    pub(super) fn shape_of(&self, kind: &str) -> String {
+        if matches!(kind, "character" | "location") {
+            "16:9".to_owned()
+        } else if kind == "cover" || self.steps.ratio.is_empty() {
+            "9:16".to_owned()
+        } else {
+            self.steps.ratio.clone()
+        }
+    }
+
+    /// The order for the picture of `card`, with what is chosen for
+    /// pictures.
+    fn photo_order(&self, card: &Card, images: Vec<PathBuf>) -> Result<Order, String> {
+        let model = self
+            .photo
+            .model
+            .and_then(|at| IMAGE_MODELS.get(at))
+            .ok_or_else(|| t("scene.chooseModel"))?;
+        if self.photo.mode > 0 && self.photo.limit == 0 {
+            return Err(t("make.setLimit"));
+        }
+        let sizes = image_sizes(model);
+        let size = sizes.get(self.photo.size).unwrap_or(&sizes[0]);
+        if self.photo.mode == 0 && !image_free(model, size) {
+            return Err(tf("make.notFree", &[model, size]));
+        }
+        let ratio = self
+            .photo_ratio
+            .checked_sub(1)
+            .and_then(|at| image_ratios(model).get(at))
+            .map_or_else(|| self.shape_of(&card.kind), |ratio| (*ratio).to_owned());
+        Ok(Order {
+            made: Made::Image,
+            model: (*model).to_owned(),
+            prompt: card.text.trim().to_owned(),
+            ratio,
+            resolution: (*size).to_owned(),
+            count: self.photo_count.clamp(1, 8),
+            images,
+            limit: self.photo.most(),
+            fast: self.photo.mode == 1,
+            ..Order::default()
         })
     }
 
@@ -606,7 +856,11 @@ impl MakePane {
             let names: Vec<String> = files.iter().map(|(_, file)| file_name(file)).collect();
             studio.notify(&tf("make.flowReferences", &[&names.join(", ")]), false);
         }
-        self.open_flow(card.text.clone(), studio);
+        if self.personal.flow_signed == Some(true) {
+            self.open_flow(card.text.clone(), studio);
+        } else {
+            self.open_flow_outside(&card.text, studio);
+        }
         Ok(())
     }
 
@@ -633,7 +887,7 @@ impl MakePane {
             card.text.clone(),
             project,
             folder_name(&card.name),
-            Some(card.id),
+            card.id,
         );
         Ok(())
     }
@@ -642,32 +896,9 @@ impl MakePane {
         let Some(project) = self.project.clone() else {
             return Err(Held::Say(t("sounds.openProjectFirst")));
         };
-        let Some(model) = self.clip_model.and_then(|at| VIDEO_MODELS.get(at)) else {
-            return Err(Held::Say(t("scene.chooseModel")));
-        };
-        if self.clip_paid && self.clip_limit == 0 {
-            return Err(Held::Say(t("make.setLimit")));
-        }
-        if card.seconds == 0 {
-            return Err(Held::Say(tf("make.noLength", &[&card.name])));
-        }
-        let account = self.account_name()?;
+        let settings = self.clip_settings(card)?;
+        let account = self.account_of()?;
         let files = self.files_of(card)?;
-        let settings = Settings {
-            model: (*model).to_owned(),
-            duration: card.seconds,
-            ratio: RATIOS
-                .get(self.clip_ratio)
-                .unwrap_or(&RATIOS[0])
-                .to_string(),
-            resolution: RESOLUTIONS
-                .get(self.clip_size)
-                .unwrap_or(&RESOLUTIONS[0])
-                .to_string(),
-            paid: self.clip_paid,
-            limit: self.clip_limit,
-            ..Settings::default()
-        };
         let scenes = project.join("scenes");
         // A scene made before stays; this one takes the next name.
         let stem = folder_name(&card.name);
@@ -687,106 +918,40 @@ impl MakePane {
         if !scene.ready() {
             return Err(Held::Say(tf("make.noFileFor", &[&card.name, &"@"])));
         }
-        self.order(card, scene_job(&scene, account, &project))
+        let mut job = scene_job(&scene, account, &project);
+        job.order.fast = self.clip.mode == 1;
+        self.order(card, job)
     }
 
-    // ── the window ──
-
-    pub(super) fn card_rows(&self) -> (Vec<MakeCardRow>, Vec<MakePictureRow>) {
-        let jobs = self.jobs();
-        let voices = self.voices.as_ref().map(|voices| &voices.voices);
-        let mut pictures = Vec::new();
-        let rows = self
-            .steps
-            .cards
-            .iter()
-            .enumerate()
-            .map(|(row, card)| {
-                let progress = progress(card, &jobs);
-                if card.step == Step::Photo as usize {
-                    for (index, file) in card.files.iter().enumerate().take(8) {
-                        pictures.push(MakePictureRow {
-                            card: row as i32,
-                            index: index as i32,
-                            shown: self.shown(file),
-                            chosen: index == card.chosen,
-                        });
-                    }
-                }
-                MakeCardRow {
-                    step: card.step as i32,
-                    name: card.name.as_str().into(),
-                    kind: match card.kind.as_str() {
-                        "character" => t("make.character"),
-                        "storyboard" => t("make.storyboard"),
-                        "master" => t("make.master"),
-                        "other" => t("make.other"),
-                        kind => kind.to_owned(),
-                    }
-                    .into(),
-                    text: card.text.as_str().into(),
-                    seconds: card.seconds as i32,
-                    uses: card
-                        .uses
-                        .iter()
-                        .map(|used| format!("{} = {}", used.reference, used.name))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                        .into(),
-                    state: match progress {
-                        Progress::Proposed => 0,
-                        Progress::Working => 1,
-                        Progress::Done => 2,
-                        Progress::Failed(_) => 3,
-                    },
-                    why: match progress {
-                        Progress::Failed(why) => why.into(),
-                        _ => SharedString::default(),
-                    },
-                    file: card
-                        .file()
-                        .map(|file| file_name(file))
-                        .unwrap_or_default()
-                        .into(),
-                    voice: self
-                        .steps
-                        .casting
-                        .get(&card.kind)
-                        .and_then(|wanted| voices?.iter().position(|voice| voice.name == *wanted))
-                        .map_or(-1, |at| at as i32),
-                    editing: self.editing == Some(card.id),
-                }
-            })
-            .collect();
-        (rows, pictures)
-    }
-
-    /// A small copy of the picture in `file`, read once.
-    fn shown(&self, file: &Path) -> slint::Image {
-        self.thumbs
-            .borrow_mut()
-            .entry(file.to_owned())
-            .or_insert_with(|| {
-                let read = image::ImageReader::open(file)
-                    .and_then(|reader| reader.with_guessed_format())
-                    .map_err(|error| error.to_string())
-                    .and_then(|reader| reader.decode().map_err(|error| error.to_string()));
-                match read {
-                    Ok(picture) => {
-                        let small = picture.thumbnail(SHOWN, SHOWN).into_rgba8();
-                        slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
-                            small.as_raw(),
-                            small.width(),
-                            small.height(),
-                        ))
-                    }
-                    Err(error) => {
-                        log::warn!("make: {} is not shown: {error}", file.display());
-                        slint::Image::default()
-                    }
-                }
-            })
-            .clone()
+    /// What the clip of `card` is made with.
+    fn clip_settings(&self, card: &Card) -> Result<Settings, String> {
+        let model = self
+            .clip
+            .model
+            .and_then(|at| VIDEO_MODELS.get(at))
+            .ok_or_else(|| t("scene.chooseModel"))?;
+        if self.clip.mode > 0 && self.clip.limit == 0 {
+            return Err(t("make.setLimit"));
+        }
+        if card.seconds == 0 {
+            return Err(tf("make.noLength", &[&card.name]));
+        }
+        Ok(Settings {
+            model: (*model).to_owned(),
+            duration: card.seconds,
+            ratio: if self.steps.ratio.is_empty() {
+                RATIOS[0].to_owned()
+            } else {
+                self.steps.ratio.clone()
+            },
+            resolution: RESOLUTIONS
+                .get(self.clip.size)
+                .unwrap_or(&RESOLUTIONS[0])
+                .to_string(),
+            paid: self.clip.mode > 0,
+            limit: self.clip.limit,
+            ..Settings::default()
+        })
     }
 
     /// The words of the cards, for Claude.
@@ -794,9 +959,10 @@ impl MakePane {
         let jobs = self.jobs();
         let mut about = String::new();
         for card in &self.steps.cards {
-            let what = match Step::ALL.get(card.step) {
-                Some(Step::Photo) => "Picture",
-                Some(Step::Voice) => "Sound",
+            let what = match Step::at(card.step) {
+                Step::People => "Picture",
+                Step::Voice => "Sound",
+                Step::Publish => "Cover",
                 _ => "Clip",
             };
             let state = match progress(card, &jobs) {
@@ -805,12 +971,27 @@ impl MakePane {
                 Progress::Proposed | Progress::Failed(_) => "proposed, not approved",
             };
             about.push_str(&format!(
-                "{what} \"{}\" ({state}): {}\n",
-                card.name, card.text
+                "{what} \"{}\" (step {}, {}{state}): {}\n",
+                card.name,
+                card.step + 1,
+                if card.kind.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}, ", card.kind)
+                },
+                card.text
             ));
         }
         about
     }
+}
+
+/// What a price depends on.
+fn price_key(order: &Order) -> String {
+    format!(
+        "{} {} {} {}",
+        order.model, order.resolution, order.duration, order.count
+    )
 }
 
 impl From<String> for Held {
@@ -840,6 +1021,49 @@ mod tests {
             &[1]
         ));
         assert!(!may_start(&[job(1, State::Done)], &[1]));
+    }
+
+    #[test]
+    fn a_picture_has_the_shape_its_kind_needs() {
+        let mut pane = MakePane::default();
+        assert_eq!(pane.shape_of("master"), "9:16");
+        pane.steps.ratio = "1:1".into();
+        assert_eq!(pane.shape_of("character"), "16:9");
+        assert_eq!(pane.shape_of("location"), "16:9");
+        assert_eq!(pane.shape_of("master"), "1:1");
+        assert_eq!(pane.shape_of("cover"), "9:16");
+    }
+
+    #[test]
+    fn a_price_is_known_once_for_all_that_are_alike() {
+        let mut pane = MakePane {
+            view: 1,
+            photo: Choice {
+                model: Some(0),
+                size: 1,
+                mode: 1,
+                limit: 20,
+            },
+            photo_count: 2,
+            ..MakePane::default()
+        };
+        for name in ["Mila", "Leon"] {
+            let card = Card {
+                name: name.into(),
+                text: "x".into(),
+                ..Card::default()
+            };
+            pane.steps.add(1, card);
+        }
+        assert_eq!(pane.price(), None);
+        let order = pane.order_of(&pane.steps.cards[0]).expect("an order");
+        assert!(order.pays());
+        pane.prices.insert(price_key(&order), 8);
+        assert_eq!(pane.price(), Some(16));
+        // Free where the site takes credits is no order at all.
+        pane.photo.mode = 0;
+        pane.photo.size = 2;
+        assert!(pane.order_of(&pane.steps.cards[0]).is_err());
     }
 
     #[test]

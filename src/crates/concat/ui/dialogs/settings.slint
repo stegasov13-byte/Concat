@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { AccountsPage, ClaudePage } from "make-settings.slint";
+import { MakeAct, MakeData, MakeField, MakePick } from "make-parts.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { NumberField } from "../primitives/number-field.slint";
@@ -736,6 +738,8 @@ export component SettingsDialog inherits Sheet {
     /// the same list.
     property <[{label: string, glyph: Glyph, page: int}]> page-list: [
         {label: I18n.t("settings.general"), glyph: Glyph.settings, page: 0},
+        {label: I18n.t("make.accounts"), glyph: Glyph.user, page: 6},
+        {label: "Claude", glyph: Glyph.sparkle, page: 8},
         {label: I18n.t("settings.appearance"), glyph: Glyph.sun, page: 1},
         {label: I18n.t("settings.shortcuts"), glyph: Glyph.keyboard, page: 7},
         {label: I18n.t("common.transcriber"), glyph: Glyph.waveform, page: 2},
@@ -749,6 +753,12 @@ export component SettingsDialog inherits Sheet {
     /// key it hands over says this so the window can refuse to dispatch
     /// one once capture is over.
     in property <bool> on-start;
+
+    /// The Create card's pages: the accounts, and what Claude goes by.
+    in property <MakeData> make;
+    callback make-press(act: MakeAct, row: int);
+    callback make-edited(field: MakeField, text: string);
+    callback make-chose(pick: MakePick, index: int);
 
     /// The column of pages' width, as the hairline beside it was last left.
     /// In-out because it is dragged; what is drawn is `pages` below, which
@@ -1748,6 +1758,19 @@ export component SettingsDialog inherits Sheet {
                         value: fact.value;
                     }
                 }
+            }
+
+            if root.data.tab == 6: AccountsPage {
+                data: root.make;
+                press(act, row) => { root.make-press(act, row); }
+                edited(field, text) => { root.make-edited(field, text); }
+                chose(pick, index) => { root.make-chose(pick, index); }
+            }
+            if root.data.tab == 8: ClaudePage {
+                data: root.make;
+                press(act, row) => { root.make-press(act, row); }
+                edited(field, text) => { root.make-edited(field, text); }
+                chose(pick, index) => { root.make-chose(pick, index); }
             }
 
             if root.data.tab == 7: VerticalLayout {

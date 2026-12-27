@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
+import { MakeAct, MakeData, MakeField, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
-import { CopyChip, Modal } from "primitives/modal.slint";
+import { Button, CopyChip, Modal } from "primitives/modal.slint";
 import { FocusRing } from "primitives/focus-ring.slint";
 import { Glyph, Icon } from "icons.slint";
 import { ThinScrollbar } from "primitives/scrollbar.slint";
@@ -86,6 +87,9 @@ export struct RecentProjectData {
     frame: string,
     /// When it was last worked on: "2 hours ago", "yesterday".
     when: string,
+    /// The step Claude and the person are at, by its name; empty for a
+    /// project cut by hand.
+    step: string,
     /// How long its timeline runs, "1:05"; empty until it has been read,
     /// or when there is nothing on it.
     length: string,
@@ -1009,7 +1013,8 @@ component PosterCard inherits Pressable {
             // knowing about a folder that is not there.
             Text {
                 horizontal-stretch: 1;
-                text: root.project.missing ? root.project.path : root.project.when;
+                text: root.project.missing ? root.project.path : root.project.when
+                    + (root.project.step == "" ? "" : " · " + root.project.step);
                 color: Theme.fg-dim;
                 font-size: Theme.fs-sm;
                 overflow: elide;
@@ -1154,7 +1159,8 @@ component ProjectRow inherits Pressable {
                 Text {
                     horizontal-stretch: 1;
                     text: root.project.missing ? I18n.t("start.folderNotFound")
-                        : root.project.when;
+                        : root.project.when
+                    + (root.project.step == "" ? "" : " · " + root.project.step);
                     color: Theme.fg-dim;
                     font-size: Theme.fs-sm;
                     overflow: elide;
@@ -2026,6 +2032,72 @@ component NarrowHome inherits Rectangle {
     }
 }
 
+// What is to be made, said before anything else: with Claude from an idea, or
+// cut by hand.
+component IdeaStrip inherits Rectangle {
+    in property <MakeData> data;
+    in property <bool> busy;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback compose();
+
+    height: 176px;
+    HorizontalLayout {
+        alignment: center;
+        padding-top: 16px;
+        VerticalLayout {
+            width: Math.min(760px, root.width - 40px);
+            spacing: 8px;
+            Text {
+                text: I18n.t("make.whatFilm");
+                color: Theme.fg;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            Writing {
+                value: root.data.idea;
+                box-height: 78px;
+                edited(text) => { root.edited(MakeField.idea, text); }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Mic {
+                    field: Spoken.idea;
+                    hear-field: root.data.hear-field;
+                    hear-state: root.data.hear-state;
+                    press(act, row) => { root.press(act, row); }
+                }
+                Button {
+                    glyph: Glyph.image;
+                    square: true;
+                    label: I18n.t("make.attach");
+                    clicked => { root.press(MakeAct.attach, 0); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.data.attached;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    label: I18n.t("make.plainCut");
+                    enabled: !root.busy;
+                    clicked => { root.compose(); }
+                }
+                Button {
+                    primary: true;
+                    glyph: Glyph.sparkle;
+                    label: I18n.t("make.filmWithClaude");
+                    enabled: root.data.idea != "" && !root.busy;
+                    clicked => { root.press(MakeAct.create-film, 0); }
+                }
+            }
+        }
+    }
+}
+
 // The launch screen: the window's own ground under all of it - no card
 // round the whole thing, no shadow. A setup screen is not a dialog floating
 // over something; it *is* the window. Two shapes by the width it is given,
@@ -2059,14 +2131,31 @@ export component StartScreen inherits Rectangle {
     /// One of the page's links, by name; see `start::link` in Rust.
     callback link(name: string);
 
+    /// The Create card, which takes a film's idea here.
+    in property <MakeData> make;
+    callback make-press(act: MakeAct, row: int);
+    callback make-edited(field: MakeField, text: string);
+
     property <bool> narrow: root.width < 680px;
 
     background: Theme.launch-page;
     clip: true;
 
-    if !root.narrow: WideHome {
+    idea := IdeaStrip {
+        x: 0;
+        y: 0;
         width: root.width;
-        height: root.height;
+        data: root.make;
+        busy: root.busy;
+        press(act, row) => { root.make-press(act, row); }
+        edited(field, text) => { root.make-edited(field, text); }
+        compose => { root.compose(); }
+    }
+
+    if !root.narrow: WideHome {
+        y: idea.height;
+        width: root.width;
+        height: root.height - idea.height;
         recents: root.recents;
         recents-total: root.recents-total;
         query: root.query;
@@ -2086,8 +2175,9 @@ export component StartScreen inherits Rectangle {
     }
 
     if root.narrow: NarrowHome {
+        y: idea.height;
         width: root.width;
-        height: root.height;
+        height: root.height - idea.height;
         recents: root.recents;
         recents-total: root.recents-total;
         query: root.query;

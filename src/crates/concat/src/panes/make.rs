@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! The Create card: a clip from its idea to the cut, step by step, with
-//! Claude to talk to beside it.
+//! The Create card: a clip from its idea to where it is published, in one
+//! chat with Claude, step by step.
 //!
 //! What is generated and how is the host's: `queue` runs the orders,
 //! `dreamina`, `flow` and `lumean` are the sites, `steps` is how far the
-//! project is. This is what is typed, what is under way, and what goes
-//! into the project when it is there.
+//! project is, `skills` what Claude goes by. This is what is typed, what is
+//! under way, and what goes into the project when it is there.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,10 +21,13 @@ use concat_doc::model::{ItemId, MediaId};
 use concat_doc::time::{Tick, TickDur};
 use concat_host::browser::BrowserError;
 use concat_host::dreamina::{IMAGE_MODELS, Made, Order, SiteError, VIDEO_MODELS, Wrong};
-use concat_host::eyes::{self, EyesError, Reply, Topic};
+use concat_host::eyes::{self, EyesError, Reply};
+use concat_host::instagram::Profile;
+use concat_host::kept::Shelf;
 use concat_host::lumean::{self, Voice, VoiceError, Voices};
 use concat_host::queue::{Job, Queue, Report, State};
 use concat_host::scene::{self, IMAGES, Kind, Piece, SOUNDS, Scene, SceneError};
+use concat_host::skills::{Personal, Skills};
 use concat_host::steps::{Card, Said, Step, Steps};
 use concat_host::{dirs::AppDirs, flow, notice};
 use slint::{ModelRc, SharedString, VecModel};
@@ -34,18 +38,29 @@ use super::scene::{
 use crate::host::on_ui;
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
+use crate::panes::settings::SettingsMsg;
 use crate::studio::Studio;
-use crate::ui::{MakeAccountRow, MakeAct, MakeData, MakeField, MakeJobRow, MakePick, MakeSaidRow};
+use crate::ui::{MakeAct, MakeData, MakeField, MakePick};
 
+mod accounts;
 mod cards;
+mod chat;
+mod ear;
+mod out;
+mod shelf;
+mod show;
 
-const SIZES: [&str; 4] = ["1K", "1.5K", "2K", "4K"];
+use accounts::Signing;
+use cards::Confirm;
+pub use ear::Ear;
+use ear::Hearing;
+use out::Out;
+use shelf::{Looked, Shown};
+use show::Lists;
 
-/// The most of a skill's text one question carries, in characters.
-const MOST_RULES: usize = 60_000;
-
-/// How much of the chat one question carries.
-const REMEMBERED: usize = 20;
+/// The pages of the settings that are this card's.
+pub const ACCOUNTS_PAGE: i32 = 6;
+pub const CLAUDE_PAGE: i32 = 8;
 
 /// Everything that can happen to the Create card.
 #[derive(Debug)]
@@ -60,12 +75,17 @@ pub enum MakeMsg {
     Chose(MakePick, i32),
     /// The scene of the scene card, onto the queue.
     AddScene,
+    /// The project made for an idea is open: the idea is the first thing
+    /// said in it.
+    Begin(String, Vec<PathBuf>),
 
-    SkillChosen(PathBuf),
-    ReferencesChosen(Vec<PathBuf>),
-    OwnVoiceChosen(Vec<PathBuf>),
+    /// Pictures to go with the next question.
+    Attached(Vec<PathBuf>),
+    /// Claude is answering: the answer so far.
+    Live(u64, String),
     Answered {
         run: u64,
+        step: Step,
         answer: Result<Reply, EyesError>,
     },
     /// Claude wrote the cards of a step, or one of them anew.
@@ -77,44 +97,96 @@ pub enum MakeMsg {
     },
     /// The person's own file for a card.
     CardFile(u64, PathBuf),
+    /// The site said what a card costs.
+    Quoted {
+        run: u64,
+        key: String,
+        found: Result<u32, SiteError>,
+    },
     VoicesRead(Result<Voices, VoiceError>),
     Spoken {
         project: PathBuf,
-        /// The card it is for.
-        card: Option<u64>,
+        card: u64,
         made: Result<PathBuf, VoiceError>,
     },
     /// Files came from Flow.
     Arrived(PathBuf, Vec<PathBuf>),
     FlowOver(Result<(), SiteError>),
     PieceBuilt(Result<Box<Scene>, SceneError>),
+    /// The person is through with a sign-in window.
+    SignedIn(Signing, Result<(), SiteError>),
     /// An account's credits were looked up.
     Looked(String, Result<Option<u32>, SiteError>),
+    FlowLooked(Result<Option<bool>, SiteError>),
+    ClaudeLooked(Result<(), EyesError>),
     Queue(Report),
     /// Put what was made for this project into it.
     Settle,
+
+    /// The microphone is open, or is not to be had.
+    Listening(Result<Ear, String>),
+    /// What was said into it.
+    Heard(Result<String, String>),
+
+    ReelsRead(Result<Profile, EyesError>),
+    ReelFetched(PathBuf, Result<PathBuf, String>),
+    OutChosen(PathBuf),
+    Published(Result<String, EyesError>),
+}
+
+/// What is chosen for pictures, or for clips.
+#[derive(Default)]
+struct Choice {
+    /// None chosen until the person does.
+    model: Option<usize>,
+    size: usize,
+    /// 0 free only, 1 paid at once, 2 whichever there is.
+    mode: i32,
+    /// The most credits one may cost.
+    limit: u32,
+}
+
+impl Choice {
+    /// The most an order may cost.
+    fn most(&self) -> u32 {
+        if self.mode == 0 { 0 } else { self.limit }
+    }
 }
 
 /// The Create card's state.
 #[derive(Default)]
 pub struct MakePane {
     pub open: bool,
-    tab: i32,
+    /// The step looked at.
+    view: usize,
     queue: Option<Arc<Queue>>,
     config: PathBuf,
     /// The project's folder; none on the launch screen.
     project: Option<PathBuf>,
     steps: Steps,
 
+    personal: Personal,
+    skills: Option<Skills>,
+    shelf: Option<Shelf>,
+    lists: Lists,
+
     question: String,
+    /// What the film is to be about, on the launch screen.
+    idea: String,
+    attached: Vec<PathBuf>,
+    /// The pictures of the question that is out.
+    asked_with: Vec<PathBuf>,
     /// Which question is out.
     run: u64,
     thinking: Option<Arc<AtomicBool>>,
+    /// What Claude has answered so far.
+    live: String,
     signed_out: bool,
     /// Claude is writing cards, not answering.
     preparing: bool,
-    /// What Claude answers is the story, and goes into its place.
-    taking: bool,
+    /// The last edits the chat made to the timeline: in which message, how
+    /// many, and the document after them.
+    edits: Option<(usize, usize, concat_doc::model::Model)>,
 
     /// The card open for typing, and what is typed.
     editing: Option<u64>,
@@ -123,26 +195,21 @@ pub struct MakePane {
     card_note: String,
     /// The orders approved on the cards since the program started.
     started: Vec<u64>,
+    /// What a card costs, by what it is made with.
+    prices: HashMap<String, u32>,
+    quoting: Option<Arc<AtomicBool>>,
+    /// Asked about before it goes out.
+    confirm: Option<Confirm>,
     thumbs: RefCell<HashMap<PathBuf, slint::Image>>,
-    /// None chosen until the person does.
-    clip_model: Option<usize>,
-    clip_ratio: usize,
-    clip_size: usize,
-    clip_paid: bool,
-    clip_limit: u32,
 
+    photo: Choice,
+    /// As the card needs it, then the network's own.
+    photo_ratio: usize,
+    photo_count: u32,
+    clip: Choice,
     /// Dreamina, then Flow.
     site: i32,
-    photo_kind: i32,
-    /// None chosen until the person does.
-    photo_model: Option<usize>,
-    photo_ratio: usize,
-    photo_size: usize,
-    photo_count: u32,
-    photo_paid: bool,
-    photo_limit: u32,
-    photo_prompt: String,
-    references: Vec<PathBuf>,
+
     flow: Option<Arc<AtomicBool>>,
     /// The card whose picture is made there now.
     flow_card: Option<u64>,
@@ -152,15 +219,30 @@ pub struct MakePane {
     key: String,
     has_key: bool,
     voices: Option<Voices>,
-    voice: Option<usize>,
-    voice_text: String,
     speaking: Option<Arc<AtomicBool>>,
 
     account: Option<usize>,
     account_name: String,
+    /// The account being given another name, or being asked about before it
+    /// is taken away.
+    renaming: Option<usize>,
+    removing: Option<usize>,
     looking: bool,
+    signing: Option<(Signing, Arc<AtomicBool>)>,
+    /// 0 not known, 1 signed in, 2 not, 3 being looked at.
+    claude: i32,
     running: Option<Arc<AtomicBool>>,
     note: String,
+
+    /// The step whose instruction the settings show, and the skill.
+    rule_step: usize,
+    skill: Option<usize>,
+    skill_text: String,
+
+    hearing: Hearing,
+    looked: Option<Looked>,
+    shown: Option<Shown>,
+    out: Out,
 }
 
 /// What stopped a site, in words.
@@ -331,6 +413,7 @@ fn scene_job(scene: &Scene, account: String, project: &Path) -> Job {
             images: files(Kind::Image),
             sounds: files(Kind::Audio),
             limit: if settings.paid { settings.limit } else { 0 },
+            fast: settings.paid,
         },
         folder: project.join("generated"),
         project: project.to_string_lossy().into_owned(),
@@ -339,30 +422,58 @@ fn scene_job(scene: &Scene, account: String, project: &Path) -> Job {
 }
 
 impl MakePane {
-    /// The card with the queue and the accounts as they were left.
+    /// The card with the queue, the accounts and the person's instruction
+    /// as they were left.
     pub fn open(dirs: &AppDirs) -> MakePane {
+        let personal = Personal::open(&dirs.config);
+        personal.take_effect();
+        let skills = Skills::open(&dirs.data);
+        // The first time, the ones the Claude app has are taken over.
+        if skills.names().is_empty() {
+            let skills = skills.clone();
+            start(move || match skills.fetch(false) {
+                Ok(count) => log::info!("make: {count} skills came from the Claude app"),
+                Err(error) => log::warn!("make: the skills were not read: {error}"),
+            });
+        }
         MakePane {
             queue: Some(Arc::new(Queue::open(&dirs.data.join("generate")))),
             config: dirs.config.clone(),
             has_key: lumean::key(&dirs.config).is_some(),
+            personal,
+            skills: Some(skills),
+            shelf: Some(Shelf::open(&dirs.data)),
+            out: Out::open(&dirs.data),
+            photo: Choice {
+                size: 1,
+                ..Choice::default()
+            },
             photo_count: 1,
-            photo_size: 2,
             ..MakePane::default()
         }
     }
 
     /// Another project is open, or none.
     pub fn project_changed(&mut self, project: Option<PathBuf>) {
-        if let Some(cancel) = self.thinking.take() {
+        for cancel in [self.thinking.take(), self.quoting.take()]
+            .into_iter()
+            .flatten()
+        {
             cancel.store(true, Ordering::Relaxed);
         }
         self.run += 1;
         self.preparing = false;
-        self.taking = false;
+        self.live.clear();
         self.editing = None;
+        self.confirm = None;
+        self.edits = None;
+        self.attached.clear();
         self.flow_card = None;
+        self.looked = None;
+        self.shown = None;
         self.thumbs.borrow_mut().clear();
         self.steps = Steps::default();
+        self.view = 0;
         if let Some(folder) = &project {
             match Steps::open(folder) {
                 Ok(steps) => self.steps = steps,
@@ -376,10 +487,36 @@ impl MakePane {
                     return;
                 }
             }
+            self.view = self.steps.current() as usize;
+            self.clip.model = self.network();
             // What was made while it was closed goes in once it is whole.
             tell(MakeMsg::Settle);
         }
         self.project = project;
+    }
+
+    /// The step the project in `folder` is at, by its name.
+    pub fn step_of(folder: &Path) -> Option<String> {
+        type Seen = HashMap<PathBuf, (std::time::SystemTime, Option<Step>)>;
+        thread_local! {
+            // The launch screen asks at every key; the file is read when
+            // it is another one.
+            static SEEN: RefCell<Seen> = RefCell::default();
+        }
+        let written = std::fs::metadata(folder.join("tarvelo.json"))
+            .and_then(|file| file.modified())
+            .ok()?;
+        let step = SEEN.with_borrow_mut(|seen| {
+            let held = seen.entry(folder.to_owned()).or_insert((written, None));
+            if held.0 != written || held.1.is_none() {
+                *held = (
+                    written,
+                    Steps::open(folder).ok().map(|steps| steps.current()),
+                );
+            }
+            held.1
+        })?;
+        Some(show::step_name(step))
     }
 
     fn save(&self, studio: &mut Studio) {
@@ -390,72 +527,67 @@ impl MakePane {
         }
     }
 
+    fn viewed(&self) -> Step {
+        Step::at(self.view)
+    }
+
+    /// Says what went wrong where the person is looking: in the chat, or
+    /// over the window when the chat is not there.
+    fn trouble(&mut self, said: String, studio: &mut Studio) {
+        if said.is_empty() {
+            return;
+        }
+        if !self.open || self.project.is_none() {
+            studio.notify(&said, true);
+            return;
+        }
+        // Said twice in a row it is said once.
+        if self
+            .steps
+            .chat
+            .last()
+            .is_none_or(|last| !last.trouble || last.text != said)
+        {
+            self.steps.chat.push(Said {
+                text: said,
+                step: self.view,
+                trouble: true,
+                ..Said::default()
+            });
+            self.save(studio);
+        }
+    }
+
     /// Applies one message. The studio is the rest of the window; while
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: MakeMsg, studio: &mut Studio) {
         match msg {
             MakeMsg::Open => self.open = true,
-            MakeMsg::Close => self.open = false,
+            MakeMsg::Close => {
+                self.open = false;
+                self.looked = None;
+                self.shown = None;
+            }
             MakeMsg::Press(act, row) => self.press(act, row, studio),
             MakeMsg::Edited(field, text) => self.edited(field, text, studio),
-            MakeMsg::Chose(pick, index) => {
-                self.chose(pick, index);
-                if pick == MakePick::CardVoice {
-                    self.save(studio);
-                }
-            }
+            MakeMsg::Chose(pick, index) => self.chose(pick, index, studio),
             MakeMsg::AddScene => self.add_scene(studio),
+            MakeMsg::Begin(idea, pictures) => {
+                self.open = true;
+                self.view = 0;
+                self.attached = pictures;
+                self.ask(idea, studio);
+            }
 
-            MakeMsg::SkillChosen(path) => {
-                self.steps.skill = Some(path);
-                self.save(studio);
-            }
-            MakeMsg::ReferencesChosen(files) => self.references.extend(files),
-            MakeMsg::OwnVoiceChosen(files) => {
-                for file in files {
-                    match studio.adopt_sound(&file_name(&file.with_extension("")), &file) {
-                        Ok(_) => {
-                            studio.notify(&tf("make.inProject", &[&file_name(&file)]), false);
-                        }
-                        Err(error) => studio.notify(&error, true),
-                    }
+            MakeMsg::Attached(files) => self.attached.extend(files),
+            MakeMsg::Live(run, text) => {
+                if run == self.run && self.thinking.is_some() {
+                    self.live = text;
                 }
             }
-            MakeMsg::Answered { run, answer } => {
-                if run != self.run {
-                    return;
-                }
-                self.thinking = None;
-                let taking = std::mem::take(&mut self.taking);
-                match answer {
-                    Ok(answer) => {
-                        self.signed_out = false;
-                        if taking
-                            && self.steps.open_to(Step::Story)
-                            && !answer.draft.trim().is_empty()
-                        {
-                            self.steps.story = answer.draft.trim().to_owned();
-                        }
-                        self.steps.chat.push(Said {
-                            mine: false,
-                            text: answer.reply,
-                            draft: answer.draft,
-                        });
-                        self.save(studio);
-                    }
-                    Err(error) => {
-                        self.signed_out = error == EyesError::SignedOut;
-                        // Asked again without typing it again.
-                        if let Some(asked) = self.steps.chat.pop_if(|said| said.mine)
-                            && !taking
-                        {
-                            self.question = asked.text;
-                        }
-                        self.save(studio);
-                        if let Some(said) = eyes_trouble(&error) {
-                            studio.notify(&said, true);
-                        }
-                    }
+            MakeMsg::Answered { run, step, answer } => {
+                if run == self.run {
+                    self.answered(step, answer, studio);
                 }
             }
             MakeMsg::Prepared {
@@ -469,12 +601,25 @@ impl MakePane {
                 }
             }
             MakeMsg::CardFile(id, path) => self.own_file(id, &path, studio),
+            MakeMsg::Quoted { run, key, found } => {
+                self.quoting = None;
+                match found {
+                    Ok(credits) => {
+                        self.prices.insert(key, credits);
+                        if run == self.run {
+                            self.ask_first(studio);
+                        }
+                    }
+                    Err(SiteError::Cancelled) => {}
+                    Err(error) => self.trouble(site_trouble(&error), studio),
+                }
+            }
             MakeMsg::VoicesRead(found) => match found {
                 Ok(voices) => self.voices = Some(voices),
                 Err(error) => {
                     self.has_key &= error != VoiceError::BadKey;
                     if let Some(said) = voice_trouble(&error) {
-                        studio.notify(&said, true);
+                        self.trouble(said, studio);
                     }
                 }
             },
@@ -482,42 +627,7 @@ impl MakePane {
                 project,
                 card,
                 made,
-            } => {
-                self.speaking = None;
-                match made {
-                    Ok(file) => {
-                        if self.project.as_ref() == Some(&project)
-                            && let Err(error) = into_bin(studio, &file)
-                        {
-                            studio.notify(&error, true);
-                            return;
-                        }
-                        studio.notify(&tf("make.inProject", &[&file_name(&file)]), false);
-                        self.read_voices();
-                        if let Some(id) = card
-                            && self.project.as_ref() == Some(&project)
-                        {
-                            self.has_file(id, vec![file], studio);
-                        }
-                    }
-                    Err(error) => {
-                        let said = voice_trouble(&error);
-                        if let Some(said) = &said {
-                            studio.notify(said, true);
-                        }
-                        // One that failed stops those behind it: it is most
-                        // often the key or the characters left.
-                        if card.is_some() && self.project.as_ref() == Some(&project) {
-                            for held in &mut self.steps.cards {
-                                held.approved = false;
-                                if Some(held.id) == card {
-                                    held.why = said.clone().unwrap_or_default();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            } => self.spoken(&project, card, made, studio),
             MakeMsg::Arrived(project, files) => {
                 if self.project.as_ref() == Some(&project) {
                     for file in &files {
@@ -535,16 +645,25 @@ impl MakePane {
             }
             MakeMsg::FlowOver(ended) => {
                 self.flow = None;
-                // Closed before its picture came: it is to be approved anew.
-                if self.flow_card.take().is_some() {
+                let said = match &ended {
+                    Ok(()) | Err(SiteError::Cancelled) => String::new(),
+                    Err(error) => site_trouble(error),
+                };
+                // Closed before its picture came: it is to be approved
+                // anew, and those behind it with it.
+                if let Some(id) = self.flow_card.take() {
                     for card in &mut self.steps.cards {
                         card.approved = false;
+                        if card.id == id {
+                            card.why = if said.is_empty() {
+                                t("make.flowNoPicture")
+                            } else {
+                                said.clone()
+                            };
+                        }
                     }
-                }
-                if let Err(error) = ended
-                    && error != SiteError::Cancelled
-                {
-                    studio.notify(&site_trouble(&error), true);
+                } else {
+                    self.trouble(said, studio);
                 }
             }
             MakeMsg::PieceBuilt(made) => match made {
@@ -555,45 +674,95 @@ impl MakePane {
                     studio.handle(Msg::Scene(SceneMsg::TabChanged(0)));
                     studio.handle(Msg::Scene(SceneMsg::Open));
                 }
-                Err(error) => studio.notify(&scene_trouble(&error), true),
+                Err(error) => self.trouble(scene_trouble(&error), studio),
             },
+            MakeMsg::SignedIn(which, ended) => self.signed_in(which, ended, studio),
             MakeMsg::Looked(account, found) => {
                 self.looking = false;
                 match found {
                     Ok(_) => {
                         studio.notify(&tf("make.signedInTo", &[&account]), false);
+                        // The first one there is needs no choosing.
+                        if self.account.is_none() {
+                            self.account = self.queue.as_ref().and_then(|queue| {
+                                queue
+                                    .accounts()
+                                    .iter()
+                                    .position(|held| held.name == account)
+                            });
+                        }
                         self.kick(studio);
                     }
                     Err(error) => studio.notify(&site_trouble(&error), true),
                 }
             }
+            MakeMsg::FlowLooked(found) => {
+                self.looking = false;
+                match found {
+                    Ok(signed) => {
+                        self.personal.flow_signed = signed;
+                        self.keep_personal(studio);
+                    }
+                    Err(error) => studio.notify(&site_trouble(&error), true),
+                }
+            }
+            MakeMsg::ClaudeLooked(found) => {
+                self.claude = if found.is_ok() { 1 } else { 2 };
+                self.signed_out = found == Err(EyesError::SignedOut);
+            }
             MakeMsg::Queue(report) => self.reported(report, studio),
             MakeMsg::Settle => self.settle(studio),
+
+            MakeMsg::Listening(found) => self.listening(found, studio),
+            MakeMsg::Heard(found) => self.heard(found, studio),
+
+            MakeMsg::ReelsRead(found) => self.reels_read(found, studio),
+            MakeMsg::ReelFetched(project, found) => self.reel_fetched(&project, found, studio),
+            MakeMsg::OutChosen(path) => self.out.clip = Some(path),
+            MakeMsg::Published(found) => self.published(found, studio),
         }
     }
 
     fn press(&mut self, act: MakeAct, row: i32, studio: &mut Studio) {
         let at = usize::try_from(row).unwrap_or(usize::MAX);
         match act {
-            MakeAct::Tab => self.tab = row,
-            MakeAct::Accept => {
-                if let Some(step) = Step::ALL.get(at) {
-                    self.steps.accept(*step);
-                    self.editing = None;
-                    self.save(studio);
-                    self.follow(*step, studio);
-                }
+            MakeAct::View => {
+                self.view = at.min(Step::ALL.len() - 1);
+                self.confirm = None;
             }
+            MakeAct::Accept | MakeAct::Skip => self.accept(Step::at(at), studio),
             MakeAct::Redo => {
-                if let Some(step) = Step::ALL.get(at) {
-                    self.steps.redo(*step);
-                    self.save(studio);
-                }
+                self.steps.redo(Step::at(at));
+                self.save(studio);
             }
 
-            MakeAct::WriteStory => self.write_story(studio),
+            MakeAct::Ask => {
+                let question = std::mem::take(&mut self.question);
+                self.ask(question, studio);
+            }
+            MakeAct::StopAsking => {
+                for cancel in self.thinking.iter().chain(&self.quoting) {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            MakeAct::ChangeApply | MakeAct::ChangeUndo | MakeAct::ChangeLeave => {
+                self.press_change(act, at / 100, at % 100, studio);
+            }
+            MakeAct::Attach => crate::host::pick_files_then(
+                t("scene.choosePicture"),
+                Some((t("scene.choosePicture"), IMAGES)),
+                |studio, _, _, paths| {
+                    studio.handle(Msg::Make(MakeMsg::Attached(paths)));
+                },
+            ),
+            MakeAct::DropAttached => self.attached.clear(),
+            MakeAct::Dictate => self.dictate(row, studio),
+
             MakeAct::Prepare => self.prepare(None, studio),
             MakeAct::ApproveAll => self.approve_all(studio),
+            MakeAct::Quote => self.quote(studio),
+            MakeAct::Confirm => self.confirmed(studio),
+            MakeAct::LeaveConfirm => self.confirm = None,
             MakeAct::CardApprove
             | MakeAct::CardEdit
             | MakeAct::CardSave
@@ -601,91 +770,30 @@ impl MakePane {
             | MakeAct::CardAsk
             | MakeAct::CardOwn
             | MakeAct::CardAnew
-            | MakeAct::CardPicture => self.press_card(act, row, studio),
+            | MakeAct::CardPicture
+            | MakeAct::CardRemove
+            | MakeAct::CardCancel
+            | MakeAct::CardRemedy
+            | MakeAct::CardKeep
+            | MakeAct::CardShelf
+            | MakeAct::CardPlay => self.press_card(act, row, studio),
 
-            MakeAct::Ask => self.ask(studio),
             MakeAct::Captions => {
                 self.open = false;
                 on_ui(|studio, _, _| {
                     studio.handle(Msg::Captions(crate::panes::captions::CaptionsMsg::Open));
                 });
             }
-            MakeAct::StopAsking => {
-                if let Some(cancel) = &self.thinking {
-                    cancel.store(true, Ordering::Relaxed);
-                }
+            MakeAct::Export => {
+                self.open = false;
+                on_ui(|studio, _, _| {
+                    studio.handle(Msg::Export(crate::panes::export::ExportMsg::Open));
+                });
             }
-            MakeAct::UseDraft => {
-                if let Some(draft) = self.steps.chat.get(at).map(|said| said.draft.clone()) {
-                    self.use_draft(draft, studio);
-                }
+            MakeAct::CheckClip => {
+                studio.handle(Msg::Scene(SceneMsg::TabChanged(2)));
+                studio.handle(Msg::Scene(SceneMsg::Open));
             }
-            MakeAct::ChooseSkill => crate::host::pick_files_then(
-                t("make.chooseSkill"),
-                Some((t("make.skill"), &["md", "txt"])),
-                |studio, _, _, paths| {
-                    if let Some(path) = paths.into_iter().next() {
-                        studio.handle(Msg::Make(MakeMsg::SkillChosen(path)));
-                    }
-                },
-            ),
-            MakeAct::DropSkill => {
-                self.steps.skill = None;
-                self.save(studio);
-            }
-            MakeAct::SignInClaude => match eyes::sign_in() {
-                Ok(()) => {
-                    self.signed_out = false;
-                    studio.notify(&t("scene.signInOpened"), false);
-                }
-                Err(error) => {
-                    if let Some(said) = eyes_trouble(&error) {
-                        studio.notify(&said, true);
-                    }
-                }
-            },
-
-            MakeAct::ChooseReferences => crate::host::pick_files_then(
-                t("scene.choosePicture"),
-                Some((t("scene.choosePicture"), IMAGES)),
-                |studio, _, _, paths| {
-                    studio.handle(Msg::Make(MakeMsg::ReferencesChosen(paths)));
-                },
-            ),
-            MakeAct::DropReferences => self.references.clear(),
-            MakeAct::QueuePhotos => self.add_photos(studio),
-            MakeAct::OpenFlow => self.open_flow(self.photo_prompt.trim().to_owned(), studio),
-            MakeAct::CloseFlow => {
-                if let Some(cancel) = &self.flow {
-                    cancel.store(true, Ordering::Relaxed);
-                }
-            }
-
-            MakeAct::KeepKey => {
-                match lumean::keep_key(&self.config, &std::mem::take(&mut self.key)) {
-                    Ok(()) => {
-                        self.has_key = lumean::key(&self.config).is_some();
-                        self.read_voices();
-                    }
-                    Err(error) => studio.notify(&tf("scene.fileFailed", &[&error]), true),
-                }
-            }
-            MakeAct::ChangeKey => self.has_key = false,
-            MakeAct::ReadVoices => self.read_voices(),
-            MakeAct::Speak => self.speak(studio),
-            MakeAct::StopSpeaking => {
-                if let Some(cancel) = &self.speaking {
-                    cancel.store(true, Ordering::Relaxed);
-                }
-            }
-            MakeAct::OwnVoice => crate::host::pick_files_then(
-                t("scene.chooseSound"),
-                Some((t("scene.chooseSound"), SOUNDS)),
-                |studio, _, _, paths| {
-                    studio.handle(Msg::Make(MakeMsg::OwnVoiceChosen(paths)));
-                },
-            ),
-
             MakeAct::OpenScene => studio.handle(Msg::Scene(SceneMsg::Open)),
             MakeAct::Run => self.start_queue(),
             MakeAct::Stop => {
@@ -704,45 +812,126 @@ impl MakePane {
                     queue.remove(id)
                 };
                 if let Err(error) = changed {
-                    studio.notify(&site_trouble(&error), true);
+                    self.trouble(site_trouble(&error), studio);
                 }
                 self.pump(studio);
             }
-            MakeAct::RedoPiece => self.redo_piece(studio),
-
-            MakeAct::AddAccount => {
-                let Some(queue) = &self.queue else { return };
-                match queue.add_account(&self.account_name) {
-                    Ok(()) => {
-                        self.account_name.clear();
-                        self.account = queue.accounts().len().checked_sub(1);
-                    }
-                    Err(error) => studio.notify(&site_trouble(&error), true),
-                }
+            MakeAct::RedoPiece => {
+                let note = self.note.clone();
+                self.redo_piece(None, note, studio);
             }
-            MakeAct::ShowAccount | MakeAct::LookAccount => {
-                self.visit(at, act == MakeAct::LookAccount);
+
+            MakeAct::OpenAccounts
+            | MakeAct::OpenRules
+            | MakeAct::SignIn
+            | MakeAct::SignInDone
+            | MakeAct::LookAccount
+            | MakeAct::RemoveAccount
+            | MakeAct::RemoveSure
+            | MakeAct::RenameAccount
+            | MakeAct::SaveName
+            | MakeAct::LeaveAccount
+            | MakeAct::SignInClaude
+            | MakeAct::LookClaude
+            | MakeAct::SignInFlow
+            | MakeAct::CloseFlow
+            | MakeAct::KeepKey
+            | MakeAct::ChangeKey
+            | MakeAct::ReadVoices
+            | MakeAct::FetchSkills
+            | MakeAct::ShowSkills
+            | MakeAct::SaveSkill
+            | MakeAct::RemoveSkill
+            | MakeAct::ResetStep => self.press_settings(act, at, studio),
+
+            MakeAct::ShelfOpen
+            | MakeAct::ShelfTake
+            | MakeAct::ShelfRemove
+            | MakeAct::ShelfClose
+            | MakeAct::LookAt
+            | MakeAct::LookOn
+            | MakeAct::LookClose
+            | MakeAct::LookTake
+            | MakeAct::LookShow
+            | MakeAct::LookAnew => self.press_shelf(act, row, studio),
+
+            MakeAct::OutLoad
+            | MakeAct::OutChoose
+            | MakeAct::OutPublish
+            | MakeAct::OutTable
+            | MakeAct::OutFetch
+            | MakeAct::OutOpen => self.press_out(act, at, studio),
+
+            MakeAct::CreateFilm => {
+                let idea = self.idea.trim().to_owned();
+                if idea.is_empty() {
+                    return;
+                }
+                let pictures = std::mem::take(&mut self.attached);
+                // Opening a project has a word with this card, so not
+                // while the card is speaking.
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Start(crate::panes::start::StartMsg::Film(
+                        idea, pictures,
+                    )));
+                });
             }
         }
     }
 
+    /// The person is content with `step`, or goes on without it.
+    fn accept(&mut self, step: Step, studio: &mut Studio) {
+        if !self.steps.open_to(step) {
+            return;
+        }
+        self.steps.accept(step);
+        self.editing = None;
+        self.confirm = None;
+        self.save(studio);
+        if step == Step::Publish {
+            return;
+        }
+        self.view = step as usize + 1;
+        self.follow(studio);
+    }
+
     fn edited(&mut self, field: MakeField, text: String, studio: &mut Studio) {
         match field {
+            MakeField::Question => self.question = text,
+            MakeField::Idea => self.idea = text,
             MakeField::Story => {
-                if self.steps.open_to(Step::Story) {
+                if !self.steps.accepted(Step::Story) {
                     self.steps.story = text;
                     self.save(studio);
                 }
             }
-            MakeField::Question => self.question = text,
-            MakeField::PhotoPrompt => self.photo_prompt = text,
+            MakeField::Board => {
+                if !self.steps.accepted(Step::Board) {
+                    self.steps.board = text;
+                    self.save(studio);
+                }
+            }
+            MakeField::Caption => {
+                self.steps.caption = text;
+                self.save(studio);
+            }
+            MakeField::FilmSeconds => {
+                if let Some(seconds) = number(&text) {
+                    self.steps.seconds = seconds;
+                    self.save(studio);
+                }
+            }
             MakeField::PhotoLimit => {
                 if let Some(credits) = number(&text) {
-                    self.photo_limit = credits;
+                    self.photo.limit = credits;
+                }
+            }
+            MakeField::ClipLimit => {
+                if let Some(credits) = number(&text) {
+                    self.clip.limit = credits;
                 }
             }
             MakeField::Key => self.key = text,
-            MakeField::VoiceText => self.voice_text = text,
             MakeField::Note => self.note = text,
             MakeField::CardText => self.card_text = text,
             MakeField::CardNote => self.card_note = text,
@@ -751,33 +940,58 @@ impl MakePane {
                     self.card_seconds = seconds;
                 }
             }
-            MakeField::ClipLimit => {
-                if let Some(credits) = number(&text) {
-                    self.clip_limit = credits;
+            MakeField::AccountName => self.account_name = text,
+            MakeField::Instruction => {
+                self.personal.instruction = text;
+                self.keep_personal(studio);
+            }
+            MakeField::ProjectRules => {
+                self.steps.rules = text;
+                self.save(studio);
+            }
+            MakeField::StepRule => {
+                self.personal.steps.insert(self.rule_step, text);
+                self.keep_personal(studio);
+            }
+            MakeField::SkillText => self.skill_text = text,
+            MakeField::ShelfQuery => {
+                if let Some(shown) = &mut self.shown {
+                    shown.query = text;
                 }
             }
-            MakeField::AccountName => self.account_name = text,
         }
     }
 
-    fn chose(&mut self, pick: MakePick, index: i32) {
+    fn chose(&mut self, pick: MakePick, index: i32, studio: &mut Studio) {
         let Ok(at) = usize::try_from(index) else {
             return;
         };
+        // What is asked about is what was chosen then.
+        self.confirm = None;
         match pick {
             MakePick::Site => self.site = index,
-            MakePick::PhotoKind => self.photo_kind = index,
-            MakePick::PhotoModel => self.photo_model = Some(at),
+            MakePick::PhotoModel => {
+                self.photo.model = Some(at);
+                // The sizes and shapes are the network's own.
+                self.photo.size = 1;
+                self.photo_ratio = 0;
+            }
             MakePick::PhotoRatio => self.photo_ratio = at,
-            MakePick::PhotoSize => self.photo_size = at,
+            MakePick::PhotoSize => self.photo.size = at,
             MakePick::PhotoCount => self.photo_count = index as u32 + 1,
-            MakePick::PhotoPaid => self.photo_paid = index == 1,
-            MakePick::Voice => self.voice = Some(at),
+            MakePick::PhotoMode => self.photo.mode = index,
             MakePick::Account => self.account = Some(at),
-            MakePick::ClipModel => self.clip_model = Some(at),
-            MakePick::ClipRatio => self.clip_ratio = at,
-            MakePick::ClipSize => self.clip_size = at,
-            MakePick::ClipPaid => self.clip_paid = index == 1,
+            MakePick::Network => {
+                self.clip.model = Some(at);
+                self.steps.network = VIDEO_MODELS.get(at).copied().unwrap_or("").to_owned();
+                self.save(studio);
+            }
+            MakePick::FilmRatio => {
+                self.set_ratio(RATIOS.get(at).copied().unwrap_or(""), studio);
+                self.save(studio);
+            }
+            MakePick::ClipSize => self.clip.size = at,
+            MakePick::ClipMode => self.clip.mode = index,
             // The card's row times a hundred, and the voice.
             MakePick::CardVoice => {
                 let voice = self
@@ -788,168 +1002,82 @@ impl MakePane {
                     self.steps
                         .casting
                         .insert(card.kind.clone(), voice.name.clone());
+                    self.save(studio);
                 }
             }
-        }
-    }
-
-    // ── the chat ──
-
-    /// The project as Claude is told it.
-    fn about(&self, studio: &Studio) -> String {
-        let step = match self.steps.current() {
-            Step::Story => "story",
-            Step::Photo => "pictures",
-            Step::Voice => "voices",
-            Step::Video => "clips",
-            Step::Montage => "cut",
-        };
-        let project = self
-            .project
-            .as_deref()
-            .map(file_name)
-            .unwrap_or_else(|| "none is open".to_owned());
-        let mut about = format!("Project: {project}\nStep now: {step}\n");
-        if !self.steps.story.trim().is_empty() {
-            let accepted = if self.steps.accepted(Step::Story) {
-                "accepted"
-            } else {
-                "not accepted yet"
-            };
-            about.push_str(&format!("Story ({accepted}):\n{}\n", self.steps.story));
-        }
-        if !self.photo_prompt.trim().is_empty() {
-            about.push_str(&format!("Picture's prompt now:\n{}\n", self.photo_prompt));
-        }
-        if !self.voice_text.trim().is_empty() {
-            about.push_str(&format!("Lines to speak now:\n{}\n", self.voice_text));
-        }
-        about.push_str(&self.about_cards());
-        if let Some(scene) = studio.scene.scene() {
-            about.push_str(&format!(
-                "Clip's scene \"{}\", {} s, prompt:\n{}\n",
-                scene.name(),
-                scene.settings.duration,
-                scene.prompt
-            ));
-        }
-        let doc = studio.committed();
-        for (id, item) in crate::doc_view::items(doc) {
-            let selected = if studio.selection.contains(&id.to_string()) {
-                " (SELECTED)"
-            } else {
-                ""
-            };
-            about.push_str(&format!(
-                "On the timeline: \"{}\" from {:.1} s to {:.1} s{selected}\n",
-                item.name,
-                crate::doc_view::start_s(item),
-                crate::doc_view::end_s(item)
-            ));
-            // A long cut is not worth more words than the question.
-            if about.len() > 80_000 {
-                break;
-            }
-        }
-        about
-    }
-
-    /// What Claude is told with every question; none, with a word why,
-    /// when the skill's file cannot be read.
-    fn topic(&self, studio: &mut Studio) -> Option<Topic> {
-        let rules = match &self.steps.skill {
-            None => String::new(),
-            Some(path) => match std::fs::read_to_string(path) {
-                Ok(text) => text.chars().take(MOST_RULES).collect(),
-                Err(error) => {
-                    let why = format!("{}: {error}", path.display());
-                    studio.notify(&tf("scene.fileFailed", &[&why]), true);
-                    return None;
-                }
-            },
-        };
-        let skip = self.steps.chat.len().saturating_sub(REMEMBERED);
-        Some(Topic {
-            about: self.about(studio),
-            rules,
-            before: self.steps.chat[skip..]
-                .iter()
-                .map(|said| {
-                    let text = if said.draft.is_empty() {
-                        said.text.clone()
-                    } else {
-                        format!("{}\n[draft]\n{}", said.text, said.draft)
-                    };
-                    (said.mine, text)
-                })
-                .collect(),
-            clip: piece(studio).map(|(_, file, _, from, to)| {
-                let part = (to - from) / 4.0;
-                (file, (0..4).map(|at| from + part * f64::from(at)).collect())
-            }),
-        })
-    }
-
-    /// After `step` was accepted: Claude prepares the next, unless it is
-    /// prepared already.
-    fn follow(&mut self, step: Step, studio: &mut Studio) {
-        self.tab = 0;
-        let next = step as usize + 1;
-        if self.steps.current() as usize == next
-            && !self.steps.cards.iter().any(|card| card.step == next)
-        {
-            self.prepare(None, studio);
-        }
-    }
-
-    fn ask(&mut self, studio: &mut Studio) {
-        if self.thinking.is_some() || self.question.trim().is_empty() {
-            return;
-        }
-        let Some(topic) = self.topic(studio) else {
-            return;
-        };
-        let question = std::mem::take(&mut self.question);
-        self.steps.chat.push(Said {
-            mine: true,
-            text: question.clone(),
-            draft: String::new(),
-        });
-        self.save(studio);
-        self.run += 1;
-        let (run, language) = (self.run, language());
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.thinking = Some(Arc::clone(&cancel));
-        if !start(move || {
-            let answer = eyes::chat(&question, &topic, &language, &cancel);
-            tell(MakeMsg::Answered { run, answer });
-        }) {
-            self.thinking = None;
-        }
-    }
-
-    /// Puts a text Claude wrote where the step waits for one.
-    fn use_draft(&mut self, draft: String, studio: &mut Studio) {
-        match self.steps.current() {
-            Step::Story => {
-                self.steps.story = draft;
+            MakePick::Set => {
+                self.steps.set = concat_host::skills::SETS
+                    .get(at)
+                    .copied()
+                    .unwrap_or("")
+                    .to_owned();
                 self.save(studio);
-                self.tab = 0;
             }
-            Step::Photo => {
-                self.photo_prompt = draft;
-                self.tab = 2;
+            MakePick::ShelfKind => {
+                if let Some(shown) = &mut self.shown {
+                    shown.kind = index;
+                }
             }
-            Step::Voice => {
-                self.voice_text = draft;
-                self.tab = 3;
-            }
-            Step::Video | Step::Montage => {
-                studio.handle(Msg::Scene(SceneMsg::PromptEdited(draft)));
-                studio.handle(Msg::Scene(SceneMsg::TabChanged(1)));
-                studio.handle(Msg::Scene(SceneMsg::Open));
-            }
+            MakePick::ModelWrite
+            | MakePick::ModelLook
+            | MakePick::ModelSmall
+            | MakePick::RuleStep
+            | MakePick::Skill
+            | MakePick::SkillPlace => self.chose_setting(pick, at, studio),
         }
+    }
+
+    /// The film's shape from now on; the timeline takes it over while there
+    /// is nothing on it.
+    fn set_ratio(&mut self, ratio: &str, studio: &mut Studio) {
+        if !RATIOS.contains(&ratio) {
+            return;
+        }
+        self.steps.ratio = ratio.to_owned();
+        let doc = studio.committed();
+        if !crate::doc_view::items(doc).is_empty() {
+            return;
+        }
+        let (Some(id), Some(sequence)) = (
+            crate::doc_view::showing(doc),
+            crate::doc_view::sequence(doc),
+        ) else {
+            return;
+        };
+        let sides = ratio
+            .split_once(':')
+            .and_then(|(across, down)| Some((across.parse::<f64>().ok()?, down.parse().ok()?)));
+        let Some((across, down)) = sides else { return };
+        let short = sequence.frame.width.min(sequence.frame.height).get();
+        let long = |much: f64, less: f64| {
+            // Even, as the encoders want it.
+            ((f64::from(short) * much / less / 2.0).round() * 2.0) as u32
+        };
+        let (width, height) = if across >= down {
+            (long(across, down), short)
+        } else {
+            (short, long(down, across))
+        };
+        let mut frame = sequence.frame.clone();
+        if let (Some(width), Some(height)) = (
+            std::num::NonZeroU32::new(width),
+            std::num::NonZeroU32::new(height),
+        ) && (frame.width, frame.height) != (width, height)
+        {
+            frame.width = width;
+            frame.height = height;
+            studio.apply(Command::SetTimelineVideo {
+                sequence: id,
+                frame,
+            });
+        }
+    }
+
+    /// Which of the networks the film is made with.
+    fn network(&self) -> Option<usize> {
+        VIDEO_MODELS
+            .iter()
+            .position(|model| *model == self.steps.network)
     }
 
     // ── pictures ──
@@ -965,53 +1093,14 @@ impl MakePane {
         Some((project, folder))
     }
 
-    fn account(&self, studio: &mut Studio) -> Option<String> {
-        let account = self
-            .queue
-            .as_ref()
-            .and_then(|queue| queue.accounts().get(self.account?).cloned());
-        if account.is_none() {
-            studio.notify(&t("make.chooseAccount"), true);
-        }
-        Some(account?.name)
-    }
-
-    fn add(&mut self, job: Job, studio: &mut Studio) {
-        let Some(queue) = &self.queue else { return };
-        match queue.add(job) {
-            Ok(_) => {
-                studio.notify(&t("make.queued"), false);
-                self.tab = 4;
-                self.open = true;
-            }
-            Err(error) => studio.notify(&site_trouble(&error), true),
-        }
-    }
-
-    fn add_photos(&mut self, studio: &mut Studio) {
-        let name = match self.photo_kind {
-            0 => "character",
-            1 => "storyboard",
-            2 => "master",
-            _ => "picture",
-        };
-        match self.photo_job(name, &self.photo_prompt, self.references.clone()) {
-            Ok(job) => self.add(job, studio),
-            Err(said) => studio.notify(&said, true),
-        }
-    }
-
     /// Opens Flow with `prompt` in its field; in the window that is open
     /// already, when one is.
     fn open_flow(&mut self, prompt: String, studio: &mut Studio) {
         let waiting = Arc::clone(&self.flow_prompt);
-        let put = |prompt| {
-            *self
-                .flow_prompt
-                .lock()
-                .unwrap_or_else(|held| held.into_inner()) = prompt;
-        };
-        put(Some(prompt).filter(|prompt| !prompt.is_empty()));
+        *self
+            .flow_prompt
+            .lock()
+            .unwrap_or_else(|held| held.into_inner()) = Some(prompt);
         if self.flow.is_some() {
             return;
         }
@@ -1027,6 +1116,10 @@ impl MakePane {
             let ended = queue.in_profile(flow::PROFILE, flow::HOME, |browser| {
                 std::fs::create_dir_all(&folder)
                     .map_err(|error| SiteError::File(format!("{}: {error}", folder.display())))?;
+                // Without a sign-in the page is there and nothing works.
+                if flow::signed_in(browser)? == Some(false) {
+                    return Err(SiteError::SignedOut);
+                }
                 let mut known = flow::arrived(&folder, &[]);
                 browser.download_to(&folder)?;
                 browser.go(flow::HOME)?;
@@ -1056,6 +1149,65 @@ impl MakePane {
         }
     }
 
+    /// Flow in the person's own browser, where they are signed in: the
+    /// prompt is on the clipboard, and what they download is taken over.
+    fn open_flow_outside(&mut self, prompt: &str, studio: &mut Studio) {
+        copy_text(prompt);
+        if self.flow.is_some() {
+            return;
+        }
+        let Some((project, folder)) = self.folder(studio) else {
+            return;
+        };
+        let Some(downloads) = std::env::home_dir().map(|home| home.join("Downloads")) else {
+            return;
+        };
+        if let Err(error) = crate::platform::open_link(flow::HOME) {
+            self.trouble(error, studio);
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.flow = Some(Arc::clone(&cancel));
+        if !start(move || {
+            let mut known = flow::arrived(&downloads, &[]);
+            let ended = loop {
+                if cancel.load(Ordering::Relaxed) {
+                    break Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let files = flow::arrived(&downloads, &known);
+                if files.is_empty() {
+                    continue;
+                }
+                known.extend(files.iter().cloned());
+                let taken: Result<Vec<PathBuf>, std::io::Error> = std::fs::create_dir_all(&folder)
+                    .and_then(|()| {
+                        files
+                            .iter()
+                            .map(|file| {
+                                let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+                                let extension =
+                                    file.extension().unwrap_or_default().to_string_lossy();
+                                let target = concat_host::dreamina::free_name(
+                                    &folder,
+                                    &concat_host::projects::folder_name(&stem),
+                                    &extension,
+                                );
+                                std::fs::copy(file, &target).map(|_| target)
+                            })
+                            .collect()
+                    });
+                match taken {
+                    Ok(files) => tell(MakeMsg::Arrived(project.clone(), files)),
+                    Err(error) => break Err(SiteError::File(error.to_string())),
+                }
+            };
+            tell(MakeMsg::FlowOver(ended));
+        }) {
+            self.flow = None;
+        }
+    }
+
     // ── voices ──
 
     fn read_voices(&self) {
@@ -1063,32 +1215,6 @@ impl MakePane {
             return;
         };
         start(move || tell(MakeMsg::VoicesRead(lumean::voices(&key))));
-    }
-
-    fn speak(&mut self, studio: &mut Studio) {
-        if self.speaking.is_some() {
-            return;
-        }
-        let Some((project, _)) = self.folder(studio) else {
-            return;
-        };
-        let voice = self
-            .voices
-            .as_ref()
-            .and_then(|voices| voices.voices.get(self.voice?).cloned());
-        let Some((voice, key)) = voice.zip(lumean::key(&self.config)) else {
-            studio.notify(&t("make.chooseVoice"), true);
-            return;
-        };
-        if let Some(line) = lumean::unapproved(&self.voice_text, &self.approved_words()) {
-            studio.notify(&tf("make.notInStory", &[&line]), true);
-            return;
-        }
-        let (text, name) = (
-            self.voice_text.clone(),
-            concat_host::projects::folder_name(&voice.name),
-        );
-        self.speak_with(key, voice, text, project, name, None);
     }
 
     /// The words that may be spoken: the story's, and those of the voices'
@@ -1113,7 +1239,7 @@ impl MakePane {
         text: String,
         project: PathBuf,
         name: String,
-        card: Option<u64>,
+        card: u64,
     ) {
         let cancel = Arc::new(AtomicBool::new(false));
         self.speaking = Some(Arc::clone(&cancel));
@@ -1129,6 +1255,41 @@ impl MakePane {
         }
     }
 
+    fn spoken(
+        &mut self,
+        project: &Path,
+        card: u64,
+        made: Result<PathBuf, VoiceError>,
+        studio: &mut Studio,
+    ) {
+        self.speaking = None;
+        let ours = self.project.as_deref() == Some(project);
+        match made {
+            Ok(file) => {
+                if ours && let Err(error) = into_bin(studio, &file) {
+                    self.trouble(error, studio);
+                    return;
+                }
+                self.read_voices();
+                if ours {
+                    self.has_file(card, vec![file], studio);
+                }
+            }
+            Err(error) => {
+                // One that failed stops those behind it: it is most often
+                // the key or the characters left.
+                if ours {
+                    for held in &mut self.steps.cards {
+                        held.approved = false;
+                        if held.id == card {
+                            held.why = voice_trouble(&error).unwrap_or_default();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ── clips ──
 
     fn add_scene(&mut self, studio: &mut Studio) {
@@ -1138,42 +1299,41 @@ impl MakePane {
         let Some(scene) = studio.scene.scene().filter(|scene| scene.ready()).cloned() else {
             return;
         };
-        let replaces = scene.settings.replaces.clone();
-        // A piece made anew is asked for by itself; the rest waits for its
-        // step.
-        if replaces.is_none() && !self.steps.open_to(Step::Video) {
-            studio.notify(&t("make.videoNotOpen"), true);
-            self.open = true;
-            self.tab = 0;
-            return;
-        }
-        let Some(account) = self.account(studio) else {
-            self.open = true;
-            self.tab = 5;
+        self.open = true;
+        self.view = Step::Video as usize;
+        let Some(account) = self.account_used() else {
+            self.trouble(t("make.chooseAccount"), studio);
             return;
         };
-        self.add(
-            Job {
-                replaces,
-                ..scene_job(&scene, account, &project)
-            },
-            studio,
-        );
+        let job = Job {
+            replaces: scene.settings.replaces.clone(),
+            ..scene_job(&scene, account, &project)
+        };
+        let Some(queue) = &self.queue else { return };
+        match queue.add(job) {
+            Ok(_) => studio.notify(&t("make.queued"), false),
+            Err(error) => self.trouble(site_trouble(&error), studio),
+        }
     }
 
-    fn redo_piece(&mut self, studio: &mut Studio) {
+    /// Prepares a scene for a part of the clip selected, all of it unless
+    /// `part` says which of its seconds.
+    fn redo_piece(&mut self, part: Option<(f64, f64)>, note: String, studio: &mut Studio) {
         let Some((project, _)) = self.folder(studio) else {
             return;
         };
         let Some((item, clip, _, from, to)) = piece(studio) else {
-            studio.notify(&t("make.selectPiece"), true);
+            self.trouble(t("make.selectPiece"), studio);
             return;
         };
         let Some(scene) = studio.scene.scene().cloned() else {
-            studio.notify(&t("make.openItsScene"), true);
+            self.trouble(t("make.openItsScene"), studio);
             return;
         };
-        let note = self.note.clone();
+        let (from, to) = match part {
+            Some((begin, end)) if end > begin => ((from + begin).min(to), (from + end).min(to)),
+            _ => (from, to),
+        };
         start(move || {
             let made = scene::build_piece(
                 &project.join("scenes"),
@@ -1191,7 +1351,7 @@ impl MakePane {
     }
 
     fn start_queue(&mut self) {
-        if self.running.is_some() || self.looking {
+        if self.running.is_some() || self.looking || self.quoting.is_some() {
             return;
         }
         let Some(queue) = self.queue.clone() else {
@@ -1240,16 +1400,18 @@ impl MakePane {
             Report::Stopped(error) => {
                 self.running = None;
                 let said = site_trouble(&error);
-                studio.notify(&said, error != SiteError::Cancelled);
-                if error != SiteError::Cancelled {
+                if error == SiteError::Cancelled {
+                    studio.notify(&said, false);
+                } else {
                     notice::show(&title, &said);
+                    self.trouble(said, studio);
                 }
             }
         }
     }
 
     fn settle(&mut self, studio: &mut Studio) {
-        let (Some(queue), Some(project)) = (&self.queue, &self.project) else {
+        let (Some(queue), Some(project)) = (self.queue.clone(), self.project.clone()) else {
             return;
         };
         for job in queue.jobs() {
@@ -1258,224 +1420,35 @@ impl MakePane {
             }
             // Noted first: placed twice is worse than placed by hand.
             if let Err(error) = queue.placed(job.id) {
-                studio.notify(&site_trouble(&error), true);
+                self.trouble(site_trouble(&error), studio);
                 return;
             }
             if let Err(error) = place(studio, &job) {
-                studio.notify(&error, true);
+                self.trouble(error, studio);
             }
         }
         self.collect(studio);
     }
+}
 
-    /// Opens the browser of the account in `row`: for the person to sign
-    /// in, or to see its credits.
-    fn visit(&mut self, row: usize, look: bool) {
-        if self.looking || self.running.is_some() {
-            return;
-        }
-        let Some(queue) = self.queue.clone() else {
-            return;
-        };
-        let Some(account) = queue.accounts().get(row).map(|held| held.name.clone()) else {
-            return;
-        };
-        self.looking = look;
-        start(move || {
-            if look {
-                let found = queue.look(&account, &AtomicBool::new(false));
-                tell(MakeMsg::Looked(account, found));
-            } else if let Err(error) =
-                queue.with_browser(&account, |browser| browser.show().map_err(SiteError::from))
-            {
-                on_ui(move |studio, _, _| studio.notify(&site_trouble(&error), true));
-            }
-        });
+/// Puts `text` on the clipboard, where there is a command for it: the
+/// window's own way in needs an element that shows the text.
+fn copy_text(text: &str) {
+    use std::io::Write as _;
+    if !cfg!(target_os = "macos") {
+        return;
     }
-
-    /// The card as Slint shows it; `studio` for the clip selected.
-    pub fn data(&self, studio: &Studio) -> MakeData {
-        if !self.open {
-            return MakeData::default();
-        }
-        fn rows<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
-            ModelRc::new(VecModel::from(rows))
-        }
-        fn names(list: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
-            rows(list.into_iter().map(SharedString::from).collect())
-        }
-        let offered = |list: &[&str]| names(list.iter().map(|name| (*name).to_owned()));
-        let at = |index: Option<usize>| index.map_or(-1, |index| index as i32);
-        let credits = |credits: u32| match credits {
-            0 => SharedString::default(),
-            credits => credits.to_string().into(),
-        };
-        let accounts = self
-            .queue
-            .as_ref()
-            .map(|queue| queue.accounts())
-            .unwrap_or_default();
-        let jobs = self
-            .queue
-            .as_ref()
-            .map(|queue| queue.jobs())
-            .unwrap_or_default();
-        let selected = piece(studio);
-        let (cards, pictures) = self.card_rows();
-        MakeData {
-            open: true,
-            tab: self.tab,
-            project: self.project.is_some(),
-            step: self.steps.current() as i32,
-            accepted: Step::ALL
-                .iter()
-                .filter(|step| self.steps.accepted(**step))
-                .count() as i32,
-            story: self.steps.story.as_str().into(),
-
-            chat: rows(
-                self.steps
-                    .chat
-                    .iter()
-                    .map(|said| MakeSaidRow {
-                        mine: said.mine,
-                        text: said.text.as_str().into(),
-                        draft: said.draft.as_str().into(),
-                    })
-                    .collect(),
-            ),
-            question: self.question.as_str().into(),
-            thinking: self.thinking.is_some(),
-            preparing: self.preparing,
-            writing: self.taking,
-            signed_out: self.signed_out,
-            skill: self
-                .steps
-                .skill
-                .as_deref()
-                .map(|path| {
-                    // Every skill's file is called the same; its folder
-                    // says which it is.
-                    path.parent()
-                        .filter(|_| file_name(path) == "SKILL.md")
-                        .map_or_else(|| file_name(path), file_name)
-                })
-                .unwrap_or_default()
-                .into(),
-
-            site: self.site,
-            photo_kind: self.photo_kind,
-            photo_models: offered(IMAGE_MODELS),
-            photo_model: at(self.photo_model),
-            photo_ratios: offered(&RATIOS),
-            photo_ratio: self.photo_ratio as i32,
-            photo_sizes: offered(&SIZES),
-            photo_size: self.photo_size as i32,
-            photo_count: self.photo_count as i32 - 1,
-            photo_paid: self.photo_paid,
-            photo_limit: credits(self.photo_limit),
-            photo_prompt: self.photo_prompt.as_str().into(),
-            references: self
-                .references
-                .iter()
-                .map(|file| file_name(file))
-                .collect::<Vec<_>>()
-                .join(", ")
-                .into(),
-            flow_models: flow::MODELS.join(", ").into(),
-            flow_open: self.flow.is_some(),
-
-            has_key: self.has_key,
-            key: self.key.as_str().into(),
-            voices: names(
-                self.voices
-                    .iter()
-                    .flat_map(|voices| &voices.voices)
-                    .map(|voice| voice.name.clone()),
-            ),
-            voice: at(self.voice),
-            voices_left: self
-                .voices
-                .as_ref()
-                .map(|voices| voices.left.to_string().into())
-                .unwrap_or_default(),
-            voice_text: self.voice_text.as_str().into(),
-            speaking: self.speaking.is_some(),
-
-            account_names: names(accounts.iter().map(|account| account.name.clone())),
-            accounts: rows(
-                accounts
-                    .iter()
-                    .map(|account| MakeAccountRow {
-                        name: account.name.as_str().into(),
-                        credits: account
-                            .credits
-                            .map(|credits| credits.to_string().into())
-                            .unwrap_or_default(),
-                    })
-                    .collect(),
-            ),
-            account: at(self.account),
-            account_name: self.account_name.as_str().into(),
-            looking: self.looking,
-            running: self.running.is_some(),
-            waiting: jobs
-                .iter()
-                .filter(|job| matches!(job.state, State::Waiting | State::Sent))
-                .count() as i32,
-            most: self
-                .queue
-                .as_ref()
-                .map_or(0, |queue| queue.most())
-                .to_string()
-                .into(),
-            jobs: rows(
-                jobs.iter()
-                    .map(|job| MakeJobRow {
-                        name: job.name.as_str().into(),
-                        detail: format!(
-                            "{} · {} · {}{}",
-                            job.account,
-                            job.order.model,
-                            job.order.resolution,
-                            match job.order.made {
-                                Made::Video => format!(" · {} s", job.order.duration),
-                                Made::Image => format!(" · ×{}", job.order.count),
-                            }
-                        )
-                        .into(),
-                        state: match job.state {
-                            State::Waiting => 0,
-                            State::Sent => 1,
-                            State::Done => 2,
-                            State::Failed(_) => 3,
-                        },
-                        paid: job.order.limit > 0,
-                        limit: job.order.limit.to_string().into(),
-                        why: match &job.state {
-                            State::Failed(error) => site_trouble(error).into(),
-                            _ => SharedString::default(),
-                        },
-                    })
-                    .collect(),
-            ),
-            cards: rows(cards),
-            pictures: rows(pictures),
-            card_text: self.card_text.as_str().into(),
-            card_seconds: credits(self.card_seconds),
-            card_note: self.card_note.as_str().into(),
-
-            clip_models: offered(VIDEO_MODELS),
-            clip_model: at(self.clip_model),
-            clip_ratio: self.clip_ratio as i32,
-            clip_sizes: offered(&RESOLUTIONS),
-            clip_size: self.clip_size as i32,
-            clip_paid: self.clip_paid,
-            clip_limit: credits(self.clip_limit),
-            note: self.note.as_str().into(),
-            piece: selected
-                .map(|(_, _, name, from, to)| format!("{name}: {from:.1}–{to:.1} s").into())
-                .unwrap_or_default(),
-        }
+    let copied = std::process::Command::new("pbcopy")
+        .env("LC_ALL", "en_US.UTF-8")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(text.as_bytes())?;
+            }
+            child.wait()
+        });
+    if let Err(error) = copied {
+        log::warn!("make: nothing was copied: {error}");
     }
 }

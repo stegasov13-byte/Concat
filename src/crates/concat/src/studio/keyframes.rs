@@ -1838,6 +1838,16 @@ impl Studio {
                         // person means by recent; when it was last opened
                         // where the file keeps no time.
                         when: when_phrase(recent.edited_at.unwrap_or(project.opened_at)).into(),
+                        step: self
+                            .on_start
+                            .then(|| {
+                                crate::panes::make::MakePane::step_of(std::path::Path::new(
+                                    &project.path,
+                                ))
+                            })
+                            .flatten()
+                            .unwrap_or_default()
+                            .into(),
                         length: self
                             .lengths
                             .get(&project.path)
@@ -1976,9 +1986,13 @@ impl Studio {
             same_relink,
             |data| app.set_relink(data),
         );
-        set_changed(app.get_make(), self.make.data(self), same_make, |data| {
-            app.set_make(data);
-        });
+        // Its lists are changed in place, so they are the same ones.
+        set_changed(
+            app.get_make(),
+            self.make.data(self),
+            |held, next| held == next,
+            |data| app.set_make(data),
+        );
         set_changed(app.get_scene(), self.scene.data(), same_scene, |data| {
             app.set_scene(data);
         });
