@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+//! The last step: the clip goes out to Instagram, and what became of those
+//! before it comes back.
+//!
+//! Nothing is published but by the person's own press, and the bar over it
+//! that asks once more.
+
+use super::*;
+use concat_host::instagram;
+
+/// How far back the clips are read.
+const DAYS: u32 = 90;
+
+/// What the step has got.
+#[derive(Default)]
+pub(super) struct Out {
+    /// Where the last reading is kept.
+    file: PathBuf,
+    pub profile: Option<Profile>,
+    /// The clip to publish.
+    pub clip: Option<PathBuf>,
+    /// 0 nothing, 1 reading, 2 publishing, 3 fetching a clip.
+    pub busy: i32,
+    pub cancel: Arc<AtomicBool>,
+    /// Where the clip is, once it is out.
+    pub link: String,
+}
+
+impl Out {
+    pub(super) fn open(data: &Path) -> Out {
+        let file = data.join("instagram.json");
+        let profile = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok());
+        Out {
+            file,
+            profile,
+            ..Out::default()
+        }
+    }
+}
+
+impl MakePane {
+    pub(super) fn press_out(&mut self, act: MakeAct, at: usize, studio: &mut Studio) {
+        match act {
+            MakeAct::OutLoad => {
+                if self.out.busy != 0 {
+                    return;
+                }
+                self.out.cancel = Arc::default();
+                let cancel = Arc::clone(&self.out.cancel);
+                self.out.busy = 1;
+                if !start(move || {
+                    tell(MakeMsg::ReelsRead(instagram::profile(DAYS, &cancel)));
+                }) {
+                    self.out.busy = 0;
+                }
+            }
+            MakeAct::OutChoose => crate::host::pick_files_then(
+                t("make.chooseClip"),
+                Some((t("make.chooseClip"), &["mp4", "mov"])),
+                |studio, _, _, paths| {
+                    if let Some(path) = paths.into_iter().next() {
+                        studio.handle(Msg::Make(MakeMsg::OutChosen(path)));
+                    }
+                },
+            ),
+            MakeAct::OutPublish => {
+                if self.out.busy != 0 {
+                    return;
+                }
+                if self.out.clip.is_none() {
+                    self.trouble(t("make.chooseClipFirst"), studio);
+                } else if self.out.profile.is_none() {
+                    // The account is what the reading finds out.
+                    self.trouble(t("make.readReelsFirst"), studio);
+                } else {
+                    self.confirm = Some(Confirm::Publish);
+                }
+            }
+            MakeAct::OutTable => self.write_table(),
+            MakeAct::OutFetch => {
+                let Some((project, folder)) = self.folder(studio) else {
+                    return;
+                };
+                let Some(reel) = self.reel(at).cloned() else {
+                    return;
+                };
+                if self.out.busy != 0 {
+                    return;
+                }
+                self.out.busy = 3;
+                if !start(move || {
+                    let found = instagram::fetch(&reel, &folder);
+                    tell(MakeMsg::ReelFetched(project, found));
+                }) {
+                    self.out.busy = 0;
+                }
+            }
+            MakeAct::OutOpen => {
+                // The row before the first is the clip just published.
+                let link = self
+                    .reel(at)
+                    .map_or_else(|| self.out.link.clone(), |reel| reel.link.clone());
+                if link.starts_with("https://")
+                    && let Err(error) = crate::platform::open_link(&link)
+                {
+                    self.trouble(error, studio);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn reel(&self, at: usize) -> Option<&instagram::Reel> {
+        self.out.profile.as_ref()?.reels.get(at)
+    }
+
+    pub(super) fn reels_read(&mut self, found: Result<Profile, EyesError>, studio: &mut Studio) {
+        self.out.busy = 0;
+        match found {
+            Ok(profile) => {
+                let written = serde_json::to_string(&profile)
+                    .map_err(std::io::Error::from)
+                    .and_then(|text| std::fs::write(&self.out.file, text));
+                if let Err(error) = written {
+                    log::warn!("make: {}: {error}", self.out.file.display());
+                }
+                self.out.profile = Some(profile);
+            }
+            Err(error) => {
+                if let Some(said) = eyes_trouble(&error) {
+                    self.trouble(tf("make.instagramFailed", &[&said]), studio);
+                }
+            }
+        }
+    }
+
+    pub(super) fn reel_fetched(
+        &mut self,
+        project: &Path,
+        found: Result<PathBuf, String>,
+        studio: &mut Studio,
+    ) {
+        self.out.busy = 0;
+        if self.project.as_deref() != Some(project) {
+            return;
+        }
+        match found.and_then(|file| into_bin(studio, &file).map(|_| file)) {
+            Ok(file) => studio.notify(&tf("make.inProject", &[&file_name(&file)]), false),
+            Err(error) => self.trouble(tf("scene.fileFailed", &[&error]), studio),
+        }
+    }
+
+    /// Sends the clip out. Only [`Confirm::Publish`] leads here.
+    pub(super) fn publish(&mut self, studio: &mut Studio) {
+        let (Some(clip), Some(profile)) = (self.out.clip.clone(), &self.out.profile) else {
+            return;
+        };
+        let (id, caption) = (profile.id.clone(), self.steps.caption.clone());
+        self.out.cancel = Arc::default();
+        let cancel = Arc::clone(&self.out.cancel);
+        self.out.busy = 2;
+        self.out.link.clear();
+        if start(move || {
+            tell(MakeMsg::Published(instagram::publish(
+                &id, &clip, &caption, 0.0, &cancel,
+            )));
+        }) {
+            studio.notify(&t("make.publishing"), false);
+        } else {
+            self.out.busy = 0;
+        }
+    }
+
+    pub(super) fn published(&mut self, found: Result<String, EyesError>, studio: &mut Studio) {
+        self.out.busy = 0;
+        match found {
+            Ok(link) => {
+                self.out.link = link;
+                // Not sent a second time by a second press.
+                self.out.clip = None;
+                studio.notify(&t("make.published"), false);
+                notice::show(&t("make.title"), &t("make.published"));
+            }
+            // One that was stopped may be out all the same.
+            Err(error) => {
+                let said = eyes_trouble(&error).unwrap_or_default();
+                self.trouble(tf("make.publishFailed", &[&said]), studio);
+            }
+        }
+    }
+
+    /// Writes the clips as a table for Excel, where the person says.
+    fn write_table(&self) {
+        let Some(profile) = &self.out.profile else {
+            return;
+        };
+        let titles = [
+            t("make.colDay"),
+            t("make.colCaption"),
+            t("make.colViews"),
+            t("make.colLikes"),
+            t("make.colComments"),
+            t("make.colShares"),
+            t("make.colSaved"),
+            t("make.colWatched"),
+            t("make.colSkipped"),
+            t("make.colLink"),
+        ];
+        let folder = self.project.clone().unwrap_or_default();
+        let table = instagram::table(&profile.reels, &titles);
+        let title = t("make.table");
+        crate::host::after_dialog(
+            move || crate::platform::save_file(&title, &folder, "Instagram.csv", ("CSV", &["csv"])),
+            move |studio, _, _, path| {
+                let shown = std::fs::write(&path, table)
+                    .map_err(|error| tf("scene.fileFailed", &[&error]))
+                    .and_then(|()| crate::platform::reveal(&path.to_string_lossy()));
+                if let Err(error) = shown {
+                    studio.notify(&error, true);
+                }
+            },
+        );
+    }
+}
