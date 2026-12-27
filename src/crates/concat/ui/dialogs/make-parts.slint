@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// What the Create card is told and tells: the card itself is in make.slint,
+// its pages of the settings in make-settings.slint.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+import { ResizeBox } from "../primitives/resize-box.slint";
+
+/// What a press asks for; the row it is in goes with it.
+export enum MakeAct {
+    open-accounts,
+    open-rules,
+    sign-in,
+    sign-in-done,
+    look-account,
+    remove-account,
+    remove-sure,
+    rename-account,
+    save-name,
+    leave-account,
+    sign-in-claude,
+    look-claude,
+    sign-in-flow,
+    close-flow,
+    keep-key,
+    change-key,
+    read-voices,
+    fetch-skills,
+    show-skills,
+    save-skill,
+    remove-skill,
+    reset-step,
+    card-picture,
+    card-remove,
+    card-cancel,
+    card-remedy,
+    card-keep,
+    card-shelf,
+    card-play,
+    card-approve,
+    card-edit,
+    card-leave,
+    card-save,
+    card-ask,
+    card-anew,
+    card-own,
+    change-apply,
+    change-leave,
+    change-undo,
+    out-load,
+    out-choose,
+    out-publish,
+    out-table,
+    out-fetch,
+    out-open,
+    shelf-open,
+    shelf-close,
+    shelf-take,
+    shelf-remove,
+    look-at,
+    look-on,
+    look-close,
+    look-take,
+    look-show,
+    look-anew,
+    view,
+    accept,
+    skip,
+    redo,
+    ask,
+    stop-asking,
+    attach,
+    drop-attached,
+    dictate,
+    prepare,
+    approve-all,
+    quote,
+    confirm,
+    leave-confirm,
+    captions,
+    export,
+    check-clip,
+    open-scene,
+    run,
+    stop,
+    job-again,
+    job-remove,
+    redo-piece,
+    create-film,
+}
+
+/// What is typed into.
+export enum MakeField {
+    question,
+    idea,
+    story,
+    board,
+    caption,
+    card-text,
+    card-note,
+    note,
+    instruction,
+    project-rules,
+    step-rule,
+    skill-text,
+    shelf-query,
+    film-seconds,
+    photo-limit,
+    clip-limit,
+    key,
+    card-seconds,
+    account-name,
+}
+
+/// What is chosen from a list.
+export enum MakePick {
+    model-write,
+    model-look,
+    model-small,
+    rule-step,
+    skill,
+    skill-place,
+    site,
+    photo-model,
+    photo-ratio,
+    photo-size,
+    photo-count,
+    photo-mode,
+    account,
+    network,
+    film-ratio,
+    clip-size,
+    clip-mode,
+    card-voice,
+    set,
+    shelf-kind,
+}
+
+/// One thing said in the chat of the step looked at.
+export struct MakeSaidRow {
+    /// Where in the whole chat it is.
+    at: int,
+    mine: bool,
+    trouble: bool,
+    /// What the step has come to is shown under it.
+    sheet: bool,
+    text: string,
+    rich: styled-text,
+}
+
+/// Something Claude changed, or wants to.
+export struct MakeChangeRow {
+    said: int,
+    index: int,
+    text: string,
+    /// 0 asked, 1 made, 2 taken back, 3 failed
+    state: int,
+    why: string,
+    undoes: bool,
+}
+
+export struct MakeAccountRow {
+    name: string,
+    /// Empty until looked up.
+    credits: string,
+    signed: bool,
+    /// An order for it is on the list.
+    busy: bool,
+}
+
+export struct MakeJobRow {
+    name: string,
+    detail: string,
+    /// 0 waiting, 1 sent, 2 done, 3 failed
+    state: int,
+    paid: bool,
+    limit: string,
+    why: string,
+}
+
+/// One thing a step needs, prepared for approval.
+export struct MakeCardRow {
+    at: int,
+    name: string,
+    kind: string,
+    text: string,
+    seconds: int,
+    uses: string,
+    /// 0 to be approved, 1 being made, 2 done, 3 failed
+    state: int,
+    why: string,
+    /// What helps, when it failed.
+    remedy: string,
+    file: string,
+    voice: int,
+    editing: bool,
+}
+
+/// A picture made for the card in the row `card`.
+export struct MakePictureRow {
+    card: int,
+    index: int,
+    shown: image,
+    chosen: bool,
+}
+
+/// Somebody or some place of the library.
+export struct MakeShelfRow {
+    name: string,
+    kind: string,
+    shown: image,
+}
+
+/// A clip that is out on Instagram.
+export struct MakeReelRow {
+    day: string,
+    caption: string,
+    numbers: string,
+}
+
+export struct MakeData {
+    open: bool,
+    project: bool,
+    /// The step looked at, the one to be finished next, and how many are.
+    view: int,
+    step: int,
+    accepted: int,
+
+    said: [MakeSaidRow],
+    changes: [MakeChangeRow],
+    /// One of `said` has the step's sheet under it.
+    sheet-said: bool,
+    question: string,
+    idea: string,
+    attached: string,
+    thinking: bool,
+    /// What is going on, whether it can be stopped, and what has come.
+    doing: string,
+    stoppable: bool,
+    live: styled-text,
+    signed-out: bool,
+    used: string,
+    rules: string,
+    sets: [string],
+    set: int,
+    /// The field listened for; 1 opening, 2 listening, 3 writing down.
+    hear-field: int,
+    hear-state: int,
+
+    story: string,
+    board: string,
+    ratios: [string],
+    ratio: int,
+    seconds: string,
+    networks: [string],
+    network: int,
+
+    cards: [MakeCardRow],
+    pictures: [MakePictureRow],
+    open-cards: int,
+    /// What they cost in all, once it is known.
+    price: string,
+    confirm: string,
+    card-text: string,
+    card-seconds: string,
+    card-note: string,
+
+    site: int,
+    flow-models: string,
+    flow-open: bool,
+    /// 0 not known, 1 signed in, 2 not
+    flow-signed: int,
+    photo-models: [string],
+    photo-model: int,
+    photo-ratios: [string],
+    photo-ratio: int,
+    photo-sizes: [string],
+    photo-size: int,
+    photo-count: int,
+    /// 0 free, 1 paid, 2 whichever there is
+    photo-mode: int,
+    photo-limit: string,
+    clip-sizes: [string],
+    clip-size: int,
+    clip-mode: int,
+    clip-limit: string,
+
+    has-key: bool,
+    key: string,
+    voices: [string],
+    voices-left: string,
+
+    account-names: [string],
+    accounts: [MakeAccountRow],
+    account: int,
+    account-name: string,
+    renaming: int,
+    removing: int,
+    /// The row being signed in to; -2 is Flow, -1 none.
+    signing: int,
+    looking: bool,
+    running: bool,
+    /// Orders not through yet, and the credits they may take at most.
+    waiting: int,
+    most: string,
+    jobs: [MakeJobRow],
+    note: string,
+    piece: string,
+
+    looking-at: bool,
+    look: image,
+    look-name: string,
+    look-chosen: bool,
+    shelf-open: bool,
+    shelf-kind: int,
+    shelf-query: string,
+    shelf: [MakeShelfRow],
+
+    caption: string,
+    out-clip: string,
+    out-link: string,
+    out-busy: bool,
+    reels-read: bool,
+    reels: [MakeReelRow],
+
+    /// 0 not known, 1 signed in, 2 not, 3 being looked at
+    claude: int,
+    instagram: string,
+    instruction: string,
+    models: [string],
+    model-write: int,
+    model-look: int,
+    model-small: int,
+    steps: [string],
+    rule-step: int,
+    step-rule: string,
+    step-rule-own: bool,
+    skills: [string],
+    skill: int,
+    skill-text: string,
+    places: [string],
+    skill-place: int,
+}
+
+/// The fields there is a microphone at, as the program counts them.
+export global Spoken {
+    out property <int> question: 0;
+    out property <int> idea: 1;
+    out property <int> story: 2;
+    out property <int> board: 3;
+    out property <int> caption: 4;
+    out property <int> card-text: 5;
+    out property <int> card-note: 6;
+    out property <int> note: 7;
+    out property <int> instruction: 8;
+    out property <int> rules: 9;
+    out property <int> step-rule: 10;
+    out property <int> skill: 11;
+    out property <int> shelf: 12;
+}
+
+// The microphone beside a field: once to speak, once more to be through.
+export component Mic inherits Button {
+    in property <int> field;
+    in property <int> hear-field;
+    in property <int> hear-state;
+    property <bool> mine: root.field == root.hear-field;
+    callback press(act: MakeAct, row: int);
+
+    square: true;
+    glyph: root.mine && root.hear-state == 2 ? Glyph.stop : Glyph.mic;
+    danger: root.mine && root.hear-state == 2;
+    enabled: root.hear-state == 0 || (root.mine && root.hear-state == 2);
+    label: !root.mine || root.hear-state == 0 ? I18n.t("make.speak")
+        : root.hear-state == 2 ? I18n.t("make.speakEnd")
+        : I18n.t("make.speakWait");
+    clicked => { root.press(MakeAct.dictate, root.field); }
+}
+
+// A bar that moves while something is being worked on.
+export component Moving inherits Rectangle {
+    height: 3px;
+    border-radius: 1.5px;
+    background: Theme.field;
+    clip: true;
+    Rectangle {
+        property <float> turn: Math.mod(animation-tick() / 1.6s, 1);
+        x: (parent.width + self.width) * self.turn - self.width;
+        width: parent.width * 0.3;
+        height: parent.height;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+}
+
+// A text of several lines that shows what the card holds.
+export component Writing inherits VerticalLayout {
+    in property <string> value;
+    in property <length> box-height: 120px;
+    in property <bool> enabled: true;
+    callback edited(text: string);
+
+    box := ResizeBox {
+        box-height: root.box-height;
+        content-height: words.preferred-height;
+        focused: words.has-focus;
+
+        words := TextInput {
+            x: 0;
+            y: box.pad-y;
+            width: box.width - 2 * box.pad-x;
+            height: Math.max(self.preferred-height, box.view-height);
+            color: root.enabled ? Theme.fg : Theme.fg-muted;
+            font-size: Theme.fs;
+            single-line: false;
+            read-only: !root.enabled;
+            wrap: word-wrap;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+
+            // Typing breaks a binding on `text`, so it is set when the
+            // text changes from outside.
+            property <string> given: root.value;
+            init => { self.text = self.given; }
+            changed given => {
+                if (self.text != self.given) { self.text = self.given; }
+            }
+            edited => { root.edited(self.text); }
+            cursor-position-changed(at) => { box.reveal(at.y, self.font-size * 1.4); }
+        }
+    }
+}
+
+export component Row inherits HorizontalLayout {
+    alignment: start;
+    spacing: 6px;
+}
+
+// A text of several lines with the microphone under it.
+export component Dictated inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <string> value;
+    in property <length> box-height: 120px;
+    in property <bool> enabled: true;
+    in property <int> field;
+    callback edited(text: string);
+    callback press(act: MakeAct, row: int);
+    spacing: 6px;
+
+    Writing {
+        value: root.value;
+        box-height: root.box-height;
+        enabled: root.enabled;
+        edited(text) => { root.edited(text); }
+    }
+    Row {
+        visible: root.enabled;
+        height: root.enabled ? self.preferred-height : 0px;
+        Mic {
+            field: root.field;
+            hear-field: root.data.hear-field;
+            hear-state: root.data.hear-state;
+            press(act, row) => { root.press(act, row); }
+        }
+        @children
+    }
+}
