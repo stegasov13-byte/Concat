@@ -47,6 +47,7 @@ mod cards;
 mod chat;
 mod ear;
 mod out;
+mod radar;
 mod shelf;
 mod show;
 
@@ -55,6 +56,7 @@ use cards::Confirm;
 pub use ear::Ear;
 use ear::Hearing;
 use out::Out;
+use radar::{Brought, Radar, Reading};
 use shelf::{Looked, Shown};
 use show::Lists;
 
@@ -132,6 +134,15 @@ pub enum MakeMsg {
     ReelFetched(PathBuf, Result<PathBuf, String>),
     OutChosen(PathBuf),
     Published(Result<String, EyesError>),
+
+    /// Apify is through: what was counted as spent for it, and what it
+    /// brought.
+    TrendsRead(f64, Brought),
+    /// The clip a film is made after was fetched: what to ask Claude, unless
+    /// it was stopped, and the pictures out of it.
+    TrendsShown(Option<String>, Vec<PathBuf>),
+    /// The clips of the week with why they do well, and what they share.
+    TrendsStudied(Result<(Vec<concat_host::trends::Clip>, concat_host::trends::Study), EyesError>),
 }
 
 /// What is chosen for pictures, or for clips.
@@ -243,6 +254,7 @@ pub struct MakePane {
     looked: Option<Looked>,
     shown: Option<Shown>,
     out: Out,
+    radar: Radar,
 }
 
 /// What stopped a site, in words.
@@ -444,6 +456,7 @@ impl MakePane {
             skills: Some(skills),
             shelf: Some(Shelf::open(&dirs.data)),
             out: Out::open(&dirs.data),
+            radar: Radar::open(dirs),
             photo: Choice {
                 size: 1,
                 ..Choice::default()
@@ -468,6 +481,7 @@ impl MakePane {
         self.confirm = None;
         self.edits = None;
         self.attached.clear();
+        self.radar.open = false;
         self.flow_card = None;
         self.looked = None;
         self.shown = None;
@@ -720,6 +734,9 @@ impl MakePane {
             MakeMsg::ReelFetched(project, found) => self.reel_fetched(&project, found, studio),
             MakeMsg::OutChosen(path) => self.out.clip = Some(path),
             MakeMsg::Published(found) => self.published(found, studio),
+            MakeMsg::TrendsRead(reserved, brought) => self.trends_read(reserved, brought, studio),
+            MakeMsg::TrendsShown(ask, pictures) => self.trends_shown(ask, pictures),
+            MakeMsg::TrendsStudied(found) => self.trends_studied(found, studio),
         }
     }
 
@@ -862,6 +879,21 @@ impl MakePane {
             | MakeAct::OutFetch
             | MakeAct::OutOpen => self.press_out(act, at, studio),
 
+            MakeAct::TrendsOpen
+            | MakeAct::TrendsClose
+            | MakeAct::TrendsFind
+            | MakeAct::TrendsStop
+            | MakeAct::TrendsShow
+            | MakeAct::TrendsRepeat
+            | MakeAct::TrendsStudy
+            | MakeAct::TrendsTable
+            | MakeAct::ChannelAdd
+            | MakeAct::ChannelRead
+            | MakeAct::ChannelTable
+            | MakeAct::ChannelRemove
+            | MakeAct::KeepTrendsKey
+            | MakeAct::ChangeTrendsKey => self.press_radar(act, at, studio),
+
             MakeAct::CreateFilm => {
                 let idea = self.idea.trim().to_owned();
                 if idea.is_empty() {
@@ -954,6 +986,9 @@ impl MakePane {
                 self.keep_personal(studio);
             }
             MakeField::SkillText => self.skill_text = text,
+            MakeField::Channel | MakeField::TrendsKey | MakeField::TrendsLimit => {
+                self.radar_edited(field, text, studio)
+            }
             MakeField::ShelfQuery => {
                 if let Some(shown) = &mut self.shown {
                     shown.query = text;
@@ -1017,6 +1052,9 @@ impl MakePane {
                 if let Some(shown) = &mut self.shown {
                     shown.kind = index;
                 }
+            }
+            MakePick::ChannelShares => {
+                self.radar_chose(pick, at, studio);
             }
             MakePick::ModelWrite
             | MakePick::ModelLook
