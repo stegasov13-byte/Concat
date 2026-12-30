@@ -272,6 +272,7 @@ version = "0.3.2"
 features = [
     "std",
     "NSGeometry",
+    "NSString",
 ]
 default-features = false
 
