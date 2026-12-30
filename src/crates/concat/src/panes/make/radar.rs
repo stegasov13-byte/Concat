@@ -421,6 +421,11 @@ fn repeat_ask(clip: &Clip, seen: bool) -> String {
         "" => "–",
         why => why,
     };
+    let shown = if seen {
+        t("trends.framesShown")
+    } else {
+        t("trends.coverShown")
+    };
     tf(
         "trends.repeatAsk",
         &[
@@ -429,11 +434,7 @@ fn repeat_ask(clip: &Clip, seen: bool) -> String {
             &format!("{:.0}", clip.seconds),
             &why,
             &caption.replace(['«', '»'], "\""),
-            &t(if seen {
-                "trends.framesShown"
-            } else {
-                "trends.coverShown"
-            }),
+            &shown,
         ],
     )
 }
