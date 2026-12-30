@@ -843,6 +843,7 @@ export component App inherits Window {
                 make: root.make;
                 make-press(act, row) => { root.make-press(act, row); }
                 make-edited(field, text) => { root.make-edited(field, text); }
+                make-chose(pick, index) => { root.make-chose(pick, index); }
             }
 
             // Everything the workspace shows now reads the Editor global, so

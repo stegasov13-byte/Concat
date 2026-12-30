@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
-import { MakeAct, MakeData, MakeField, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
+import { MakeAct, MakeData, MakeField, MakePick, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
+import { TrendsPage } from "dialogs/trends.slint";
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Button, CopyChip, Modal } from "primitives/modal.slint";
@@ -2082,6 +2083,10 @@ component IdeaStrip inherits Rectangle {
                     overflow: elide;
                 }
                 Button {
+                    label: I18n.t("trends.title");
+                    clicked => { root.press(MakeAct.trends-open, 0); }
+                }
+                Button {
                     label: I18n.t("make.plainCut");
                     enabled: !root.busy;
                     clicked => { root.compose(); }
@@ -2135,6 +2140,7 @@ export component StartScreen inherits Rectangle {
     in property <MakeData> make;
     callback make-press(act: MakeAct, row: int);
     callback make-edited(field: MakeField, text: string);
+    callback make-chose(pick: MakePick, index: int);
 
     property <bool> narrow: root.width < 680px;
 
@@ -2150,9 +2156,19 @@ export component StartScreen inherits Rectangle {
         press(act, row) => { root.make-press(act, row); }
         edited(field, text) => { root.make-edited(field, text); }
         compose => { root.compose(); }
+        visible: !root.make.trends-open;
     }
 
-    if !root.narrow: WideHome {
+    if root.make.trends-open: TrendsPage {
+        width: root.width;
+        height: root.height;
+        data: root.make;
+        press(act, row) => { root.make-press(act, row); }
+        edited(field, text) => { root.make-edited(field, text); }
+        chose(pick, index) => { root.make-chose(pick, index); }
+    }
+
+    if !root.narrow && !root.make.trends-open: WideHome {
         y: idea.height;
         width: root.width;
         height: root.height - idea.height;
@@ -2174,7 +2190,7 @@ export component StartScreen inherits Rectangle {
         link(name) => { root.link(name); }
     }
 
-    if root.narrow: NarrowHome {
+    if root.narrow && !root.make.trends-open: NarrowHome {
         y: idea.height;
         width: root.width;
         height: root.height - idea.height;

@@ -212,6 +212,45 @@ export component AccountsPage inherits VerticalLayout {
     }
 
     DialogSection {
+        title: "Apify";
+        hint: I18n.t("trends.keyHint");
+        if root.data.has-trends-key: Row {
+            Signed { state: 1; }
+            Button {
+                label: I18n.t("make.changeKey");
+                clicked => { root.press(MakeAct.change-trends-key, 0); }
+            }
+        }
+        if !root.data.has-trends-key: HorizontalLayout {
+            spacing: 6px;
+            Field {
+                horizontal-stretch: 1;
+                value: root.data.trends-key;
+                secret: true;
+                placeholder: "apify_api_…";
+                edited(text) => { root.edited(MakeField.trends-key, text); }
+            }
+            Button {
+                primary: true;
+                label: I18n.t("make.saveCard");
+                enabled: root.data.trends-key != "";
+                clicked => { root.press(MakeAct.keep-trends-key, 0); }
+            }
+        }
+        DialogRow {
+            label: I18n.t("trends.limit");
+            Field {
+                value: root.data.trends-limit;
+                edited(text) => { root.edited(MakeField.trends-limit, text); }
+            }
+        }
+        Words {
+            text: I18n.t2("trends.spent", root.data.trends-spent, root.data.trends-most);
+            font-size: Theme.fs-sm;
+        }
+    }
+
+    DialogSection {
         title: "Instagram";
         hint: I18n.t("make.instagramHint");
         Text {

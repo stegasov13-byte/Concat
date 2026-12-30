@@ -34,6 +34,7 @@ pub mod dreamina;
 #[cfg(test)]
 mod earlier_project_tests;
 pub mod enhance;
+pub mod excel;
 pub mod export;
 pub mod export_apart;
 pub mod eyes;
@@ -71,6 +72,7 @@ pub mod templates;
 #[cfg(test)]
 mod test_doc;
 pub mod titles;
+pub mod trends;
 pub mod unique;
 pub mod updates;
 pub mod voices;

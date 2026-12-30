@@ -91,6 +91,20 @@ export enum MakeAct {
     job-remove,
     redo-piece,
     create-film,
+    trends-open,
+    trends-close,
+    trends-find,
+    trends-stop,
+    trends-show,
+    trends-repeat,
+    trends-study,
+    trends-table,
+    channel-add,
+    channel-read,
+    channel-table,
+    channel-remove,
+    keep-trends-key,
+    change-trends-key,
 }
 
 /// What is typed into.
@@ -114,6 +128,9 @@ export enum MakeField {
     key,
     card-seconds,
     account-name,
+    channel,
+    trends-key,
+    trends-limit,
 }
 
 /// What is chosen from a list.
@@ -138,6 +155,7 @@ export enum MakePick {
     card-voice,
     set,
     shelf-kind,
+    channel-shares,
 }
 
 /// One thing said in the chat of the step looked at.
@@ -220,6 +238,22 @@ export struct MakeReelRow {
     day: string,
     caption: string,
     numbers: string,
+}
+
+/// A clip that does well.
+export struct MakeTrendRow {
+    name: string,
+    numbers: string,
+    caption: string,
+    /// Why it does well; empty until Claude has said it.
+    why: string,
+    shown: image,
+}
+
+/// A channel that was read.
+export struct MakeChannelRow {
+    name: string,
+    standing: string,
 }
 
 export struct MakeData {
@@ -344,6 +378,28 @@ export struct MakeData {
     skill-text: string,
     places: [string],
     skill-place: int,
+
+    trends-open: bool,
+    has-trends-key: bool,
+    trends-key: string,
+    /// In dollars: what may be spent as it is typed, what was, and what may.
+    trends-limit: string,
+    trends-spent: string,
+    trends-most: string,
+    /// What is being read; empty when nothing is.
+    trends-doing: string,
+    /// The most a search costs.
+    find-price: string,
+    trends-found: string,
+    trends: [MakeTrendRow],
+    /// What Claude makes of them; empty until it has.
+    trends-summary: string,
+    trends-works: string,
+    trends-ideas: string,
+    channel: string,
+    channels: [MakeChannelRow],
+    channel-shares: [string],
+    channel-share: int,
 }
 
 /// The fields there is a microphone at, as the program counts them.
