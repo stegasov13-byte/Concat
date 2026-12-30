@@ -56,17 +56,28 @@ pub struct Voices {
 
 /// The key kept in `config`, if one was given.
 pub fn key(config: &Path) -> Option<String> {
-    let key = std::fs::read_to_string(config.join("lumean.key")).ok()?;
-    let key = key.trim().to_owned();
-    (!key.is_empty()).then_some(key)
+    read_key(config, "lumean.key")
 }
 
 /// Keeps `key` in `config`, for the person's eyes only.
 pub fn keep_key(config: &Path, key: &str) -> std::io::Result<()> {
+    write_key(config, "lumean.key", key)
+}
+
+/// The key in the file `name` of `config`, if there is one.
+pub(crate) fn read_key(config: &Path, name: &str) -> Option<String> {
+    let key = std::fs::read_to_string(config.join(name)).ok()?;
+    let key = key.trim().to_owned();
+    (!key.is_empty()).then_some(key)
+}
+
+/// Keeps `key` in the file `name` of `config`, which only the person can
+/// read.
+pub(crate) fn write_key(config: &Path, name: &str, key: &str) -> std::io::Result<()> {
     use std::io::Write;
 
     std::fs::create_dir_all(config)?;
-    let path = config.join("lumean.key");
+    let path = config.join(name);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

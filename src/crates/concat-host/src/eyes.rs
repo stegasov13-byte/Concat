@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::scene::{Kind, Reference};
 use crate::steps::{Card, Step, Use};
+use crate::trends::{Clip, Study};
 
 /// The most pictures one question holds.
 pub const MOST_PICTURES: usize = 60;
@@ -419,6 +420,16 @@ fn shrink(shown: &Shown, copy: &Path) -> Result<(), EyesError> {
         crate::media::still_at(&shown.file.to_string_lossy(), shown.second, width).map_err(fail)?;
     let bytes = crate::media::encode_png(&frame).map_err(fail)?;
     std::fs::write(copy, bytes).map_err(|error| fail(error.to_string()))
+}
+
+/// Writes a small picture of `file` at `second` to `copy`.
+pub(crate) fn still(file: &Path, second: f64, copy: &Path) -> Result<(), EyesError> {
+    let shown = Shown {
+        label: String::new(),
+        file: file.to_owned(),
+        second,
+    };
+    shrink(&shown, copy)
 }
 
 /// Asks `task` about `pictures` and returns the answer, which has the
@@ -871,6 +882,89 @@ pub fn chat(
     )?)
 }
 
+/// Looks at the clips the week watched most, says why each does well, on it,
+/// and returns what they have in common.
+pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<Study, EyesError> {
+    #[derive(Deserialize)]
+    struct Why {
+        number: usize,
+        why: String,
+    }
+    #[derive(Deserialize)]
+    struct Studied {
+        summary: String,
+        works: Vec<String>,
+        ideas: Vec<String>,
+        clips: Vec<Why>,
+    }
+    let mut list = String::new();
+    let mut shown = Vec::new();
+    for (index, clip) in clips.iter().enumerate() {
+        let number = index + 1;
+        let caption: String = clip.caption.chars().take(400).collect();
+        list.push_str(
+            &json!({
+                "number": number,
+                "channel": clip.owner,
+                "published": clip.day,
+                "views": clip.views,
+                "likes": clip.likes,
+                "comments": clip.comments,
+                "seconds": clip.seconds,
+                "description": caption,
+            })
+            .to_string(),
+        );
+        list.push('\n');
+        // One that cannot be read would keep all from being seen.
+        if concat_media::probe(&clip.picture).is_ok() {
+            shown.push(Shown {
+                label: format!("CLIP {number}, its cover"),
+                file: clip.picture.clone(),
+                second: 0.0,
+            });
+        }
+    }
+    shown.truncate(MOST_PICTURES);
+    let task = format!(
+        "These are the Instagram clips watched most in the whole world this week. The person \
+         makes short vertical films with a story and dialogue and wants to know why these do well \
+         and what of it to use. You have their numbers, their descriptions and their covers; you have \
+         not seen or heard the clips, so call a guess a guess.\n\
+         - clips: for every clip, by its number, why it does well, in one or two sentences: what \
+         holds the viewer in the first second, what it is about, what makes people comment or \
+         send it on. Compare likes and comments with the views. When it does well only because \
+         of who made it or because of an event, say so.\n\
+         - summary: what this week is about, in two or three sentences.\n\
+         - works: three to six things several of them have in common, each with the numbers of \
+         the clips it is seen in.\n\
+         - ideas: three to five ideas for the person's own films with these means, each in one \
+         or two sentences, with the number of the clip it comes from. Do not copy a clip.\n\n\
+         CLIPS:\n<<<\n{list}>>>"
+    );
+    let text = || json!({ "type": "string" });
+    let schema = object(json!({
+        "summary": text(),
+        "works": { "type": "array", "items": text() },
+        "ideas": { "type": "array", "items": text() },
+        "clips": { "type": "array", "items": object(json!({
+            "number": { "type": "integer", "minimum": 1 },
+            "why": text(),
+        })) },
+    }));
+    let studied: Studied = read(look(Work::Look, &task, &shown, &schema, language, cancel)?)?;
+    for Why { number, why } in studied.clips {
+        if let Some(clip) = number.checked_sub(1).and_then(|at| clips.get_mut(at)) {
+            clip.why = why;
+        }
+    }
+    Ok(Study {
+        summary: studied.summary,
+        works: studied.works,
+        ideas: studied.ideas,
+    })
+}
+
 /// How a caption style is written, for Claude.
 const STYLE_FORMAT: &str = r##"format = 1
 
@@ -918,7 +1012,7 @@ seconds = 0.12
 "##;
 
 /// How long `file` is; nothing for a picture.
-fn clip_seconds(file: &Path) -> f64 {
+pub(crate) fn clip_seconds(file: &Path) -> f64 {
     let picture = file.extension().is_some_and(|extension| {
         let extension = extension.to_string_lossy().to_lowercase();
         crate::scene::IMAGES.contains(&extension.as_str())
