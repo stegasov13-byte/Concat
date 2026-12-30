@@ -3,7 +3,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandQueue, MTLTexture};
+use objc2_metal::{MTLCommandQueue, MTLDevice, MTLTexture};
 use skia_safe::gpu::mtl;
 
 use wgpu_30 as wgpu;
@@ -142,5 +142,25 @@ pub fn make_metal_context(
         })?
     };
 
-    skia_safe::gpu::direct_contexts::make_metal(&backend, None)
+    // Concat: Skia draws small paths, which is every icon of the window, by
+    // way of an atlas it renders with multisampling, and on AMD's cards the
+    // atlas can come out empty: the icons are gone until it is drawn anew.
+    // Skia keeps its Direct3D backend off that atlas for a fault seen on
+    // Radeons; its Metal backend has no such exception. Without internal
+    // multisampling there is no such atlas, and the paths take another way.
+    let amd = unsafe {
+        device
+            .as_hal::<wgpu::wgc::api::Metal>()
+            .is_some_and(|device| draws_atlas_empty(&device.raw_device().name().to_string()))
+    };
+    let mut options = skia_safe::gpu::ContextOptions::default();
+    if amd {
+        options.internal_multisample_count = 0;
+    }
+    skia_safe::gpu::direct_contexts::make_metal(&backend, Some(&options))
+}
+
+/// Whether the card called `name` is one of AMD's; Concat's.
+fn draws_atlas_empty(name: &str) -> bool {
+    name.contains("AMD") || name.contains("Radeon")
 }
