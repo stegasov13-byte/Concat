@@ -4,11 +4,12 @@
 //! What the window shows of the Create card.
 
 use super::cards::{Progress, Remedy, progress};
+use super::radar::{dollars, grouped};
 use super::*;
 use crate::studio::sync;
 use crate::ui::{
-    MakeAccountRow, MakeCardRow, MakeChangeRow, MakeJobRow, MakePictureRow, MakeReelRow,
-    MakeSaidRow, MakeShelfRow,
+    MakeAccountRow, MakeCardRow, MakeChangeRow, MakeChannelRow, MakeJobRow, MakePictureRow,
+    MakeReelRow, MakeSaidRow, MakeShelfRow, MakeTrendRow,
 };
 use concat_host::dreamina::{image_free, image_ratios, image_sizes};
 use concat_host::eyes::{Change, What};
@@ -33,6 +34,9 @@ pub(super) struct Lists {
     jobs: Rc<VecModel<MakeJobRow>>,
     shelf: Rc<VecModel<MakeShelfRow>>,
     reels: Rc<VecModel<MakeReelRow>>,
+    trends: Rc<VecModel<MakeTrendRow>>,
+    channels: Rc<VecModel<MakeChannelRow>>,
+    shares: Rc<VecModel<SharedString>>,
 
     ratios: Rc<VecModel<SharedString>>,
     networks: Rc<VecModel<SharedString>>,
@@ -507,6 +511,97 @@ impl MakePane {
             .unwrap_or_default();
     }
 
+    /// Trends and channels.
+    fn radar_data(&self, data: &mut MakeData) {
+        let radar = &self.radar;
+        let kept = &radar.kept;
+        data.trends_open = radar.open;
+        data.has_trends_key = radar.has_key;
+        data.trends_key = radar.key.as_str().into();
+        data.trends_limit = radar.limit.as_str().into();
+        data.trends_spent = dollars(kept.spent()).into();
+        data.trends_most = dollars(kept.limit).into();
+        if !radar.open {
+            return;
+        }
+        data.trends_doing = match &radar.reading {
+            None => String::new(),
+            Some((_, cancel)) if cancel.load(Ordering::Relaxed) => t("trends.stopping"),
+            Some((Reading::Week, _)) => t("trends.finding"),
+            Some((Reading::Clip, _)) => t("trends.fetching"),
+            Some((Reading::Study, _)) => t("trends.studying"),
+            Some((Reading::Channel(name), _)) => tf("trends.reading", &[name]),
+        }
+        .into();
+        data.find_price = dollars(concat_host::trends::Trends::find_cost()).into();
+        if !kept.found.is_empty() {
+            data.trends_found = tf("trends.found", &[&kept.found]).into();
+        }
+        let list = |lines: &[String]| {
+            let lines: Vec<String> = lines.iter().map(|line| format!("•\u{a0}{line}")).collect();
+            SharedString::from(lines.join("\n"))
+        };
+        data.trends_summary = kept.study.summary.as_str().into();
+        data.trends_works = list(&kept.study.works);
+        data.trends_ideas = list(&kept.study.ideas);
+        let number = |number: Option<u64>| number.map_or_else(|| "–".to_owned(), grouped);
+        data.trends = put(
+            &self.lists.trends,
+            kept.top
+                .iter()
+                .enumerate()
+                .map(|(row, clip)| MakeTrendRow {
+                    name: format!("{}. @{} · {}", row + 1, clip.owner, clip.day).into(),
+                    numbers: tf(
+                        "trends.numbers",
+                        &[
+                            &number(clip.views),
+                            &number(clip.likes),
+                            &number(clip.comments),
+                            &format!("{:.0}", clip.seconds),
+                        ],
+                    )
+                    .into(),
+                    caption: clip.caption.replace('\n', " ").into(),
+                    why: clip.why.as_str().into(),
+                    shown: if clip.picture.as_os_str().is_empty() {
+                        slint::Image::default()
+                    } else {
+                        self.small(&clip.picture)
+                    },
+                })
+                .collect(),
+        );
+        data.channel = radar.channel.as_str().into();
+        data.channels = put(
+            &self.lists.channels,
+            kept.channels
+                .iter()
+                .map(|channel| MakeChannelRow {
+                    name: channel.name.as_str().into(),
+                    standing: if radar.reads(&channel.name) {
+                        t("trends.beingRead")
+                    } else {
+                        tf(
+                            "trends.standing",
+                            &[
+                                &channel.clips.len(),
+                                &number(channel.followers),
+                                &channel.read,
+                            ],
+                        )
+                    }
+                    .into(),
+                })
+                .collect(),
+        );
+        data.channel_shares = put_names(
+            &self.lists.shares,
+            [t("trends.withShares"), t("trends.withoutShares")],
+        );
+        data.channel_share = i32::from(!kept.shares);
+    }
+
     /// The last step's own.
     fn out_data(&self, data: &mut MakeData) {
         data.caption = self.steps.caption.as_str().into();
@@ -614,6 +709,9 @@ impl MakePane {
         };
         if settings {
             self.settings_data(&mut data);
+        }
+        if settings || self.radar.open {
+            self.radar_data(&mut data);
         }
         if !self.open {
             return data;
