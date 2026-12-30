@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// Trends and channels, over the launch screen: the clips the world watched
+// most this week with what Claude makes of them, and all a channel has out,
+// as a table for Excel.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button, Field } from "../primitives/modal.slint";
+import { ThinScrollbar } from "../primitives/scrollbar.slint";
+import { SceneRow, SceneSelect, Words } from "scene.slint";
+import {
+    MakeAct, MakeData, MakeField, MakePick, MakeTrendRow, Moving, Row
+} from "make-parts.slint";
+
+component Heading inherits Text {
+    color: Theme.fg;
+    font-size: 16px;
+    font-weight: 700;
+    wrap: word-wrap;
+}
+
+component TrendRow inherits SceneRow {
+    in property <MakeTrendRow> reel;
+    in property <int> at;
+    in property <bool> idle;
+    callback press(act: MakeAct, row: int);
+
+    HorizontalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 72px;
+                height: 128px;
+                border-radius: 6px;
+                clip: true;
+                background: Theme.field;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.reel.shown;
+                    image-fit: cover;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.press(MakeAct.trends-show, root.at); }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.reel.name;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 700;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Text {
+                text: root.reel.numbers;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Text {
+                text: root.reel.caption;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+                min-width: 0px;
+            }
+            if root.reel.why != "": Words {
+                text: root.reel.why;
+                color: Theme.fg;
+                font-size: Theme.fs-sm;
+            }
+            Row {
+                Button {
+                    glyph: Glyph.link;
+                    label: I18n.t("trends.watch");
+                    clicked => { root.press(MakeAct.trends-show, root.at); }
+                }
+                Button {
+                    primary: true;
+                    enabled: root.idle;
+                    label: I18n.t("trends.repeat");
+                    clicked => { root.press(MakeAct.trends-repeat, root.at); }
+                }
+            }
+        }
+    }
+}
+
+component Said inherits VerticalLayout {
+    in property <string> title;
+    in property <string> said;
+    spacing: 4px;
+    Text {
+        text: root.title;
+        color: Theme.fg;
+        font-size: Theme.fs;
+        font-weight: 700;
+    }
+    Words { text: root.said; color: Theme.fg; }
+}
+
+export component TrendsPage inherits Rectangle {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+    property <bool> idle: root.data.trends-doing == "";
+    /// The channels are looked at, rather than the week.
+    in-out property <bool> on-channels;
+
+    background: Theme.launch-page;
+
+    flick := Flickable {
+        content-width: self.width;
+        content-height: Math.max(self.height, page.preferred-height);
+        interactive: page.preferred-height > self.height;
+
+        page := VerticalLayout {
+            x: Math.max(20px, (flick.width - 860px) / 2);
+            y: 0;
+            width: Math.min(860px, flick.width - 40px);
+            height: self.preferred-height;
+            padding-top: 16px;
+            padding-bottom: 32px;
+            spacing: 10px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("trends.title");
+                    color: Theme.fg;
+                    font-size: 22px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    label: I18n.t("common.close");
+                    clicked => { root.press(MakeAct.trends-close, 0); }
+                }
+            }
+
+            if !root.data.has-trends-key: Words {
+                text: I18n.t("trends.noKey");
+                color: Theme.warn;
+            }
+            if !root.data.has-trends-key: Row {
+                Button {
+                    primary: true;
+                    label: I18n.t("trends.enterKey");
+                    clicked => { root.press(MakeAct.open-accounts, 0); }
+                }
+            }
+            if root.data.has-trends-key: Words {
+                text: I18n.t2("trends.spent", root.data.trends-spent, root.data.trends-most);
+                font-size: Theme.fs-sm;
+            }
+
+            if !root.idle: HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 6px;
+                    Words { text: root.data.trends-doing; color: Theme.fg; }
+                    Moving { }
+                }
+                Button {
+                    glyph: Glyph.stop;
+                    label: I18n.t("trends.stop");
+                    clicked => { root.press(MakeAct.trends-stop, 0); }
+                }
+            }
+
+            Row {
+                Button {
+                    primary: !root.on-channels;
+                    label: I18n.t("trends.tabWeek");
+                    clicked => { root.on-channels = false; }
+                }
+                Button {
+                    primary: root.on-channels;
+                    label: I18n.t("trends.tabChannel");
+                    clicked => { root.on-channels = true; }
+                }
+            }
+            if !root.on-channels: VerticalLayout {
+                spacing: 10px;
+                Heading { text: I18n.t("trends.week"); }
+                Words { text: I18n.t("trends.weekHint"); font-size: Theme.fs-sm; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Button {
+                        primary: true;
+                        label: I18n.t1("trends.findFor", root.data.find-price);
+                        enabled: root.idle && root.data.has-trends-key;
+                        clicked => { root.press(MakeAct.trends-find, 0); }
+                    }
+                    if root.data.trends.length > 0: Button {
+                        label: "Excel";
+                        clicked => { root.press(MakeAct.trends-table, 0); }
+                    }
+                }
+                if root.data.trends-found != "": Words {
+                    text: root.data.trends-found;
+                    font-size: Theme.fs-sm;
+                }
+                if root.data.trends.length > 0 && root.data.trends-summary == "" && root.idle: Row {
+                    Button {
+                        glyph: Glyph.sparkle;
+                        label: I18n.t("trends.studyNow");
+                        clicked => { root.press(MakeAct.trends-study, 0); }
+                    }
+                }
+                if root.data.trends-summary != "": Rectangle {
+                    background: Theme.field;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        Said { title: I18n.t("trends.study"); said: root.data.trends-summary; }
+                        if root.data.trends-works != "": Said {
+                            title: I18n.t("trends.works");
+                            said: root.data.trends-works;
+                        }
+                        if root.data.trends-ideas != "": Said {
+                            title: I18n.t("trends.ideas");
+                            said: root.data.trends-ideas;
+                        }
+                        Words { text: I18n.t("trends.studyHint"); font-size: Theme.fs-sm; }
+                    }
+                }
+                VerticalLayout {
+                    for clip[row] in root.data.trends: TrendRow {
+                        first: row == 0;
+                        reel: clip;
+                        idle: root.idle;
+                        at: row;
+                        press(act, row) => { root.press(act, row); }
+                    }
+                }
+            }
+            if root.on-channels: VerticalLayout {
+                spacing: 10px;
+                Heading { text: I18n.t("trends.channels"); }
+                Words { text: I18n.t("trends.channelsHint"); font-size: Theme.fs-sm; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Field {
+                        horizontal-stretch: 1;
+                        value: root.data.channel;
+                        placeholder: "@name";
+                        edited(text) => { root.edited(MakeField.channel, text); }
+                    }
+                    Button {
+                        primary: true;
+                        label: I18n.t("trends.getTable");
+                        enabled: root.idle && root.data.has-trends-key && root.data.channel != "";
+                        clicked => { root.press(MakeAct.channel-add, 0); }
+                    }
+                }
+                SceneSelect {
+                    options: root.data.channel-shares;
+                    value: root.data.channel-share;
+                    chosen(index) => { root.chose(MakePick.channel-shares, index); }
+                }
+                VerticalLayout {
+                    for channel[row] in root.data.channels: SceneRow {
+                        property <bool> sure;
+                        first: row == 0;
+                        HorizontalLayout {
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "@" + channel.name;
+                                    color: Theme.fg;
+                                    font-size: Theme.fs;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                }
+                                Text {
+                                    text: channel.standing;
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.fs-sm;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                }
+                            }
+                            Button {
+                                glyph: Glyph.reset;
+                                square: true;
+                                label: I18n.t("trends.again");
+                                enabled: root.idle && root.data.has-trends-key;
+                                clicked => { root.press(MakeAct.channel-read, row); }
+                            }
+                            Button {
+                                label: "Excel";
+                                clicked => { root.press(MakeAct.channel-table, row); }
+                            }
+                            Button {
+                                glyph: Glyph.trash;
+                                square: !sure;
+                                danger: sure;
+                                label: sure ? I18n.t("make.removeSure") : I18n.t("make.remove");
+                                clicked => {
+                                    if (sure) {
+                                        sure = false;
+                                        root.press(MakeAct.channel-remove, row);
+                                    } else {
+                                        sure = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if flick.interactive: ThinScrollbar {
+        x: parent.width - self.width - 3px;
+        y: 0;
+        height: parent.height;
+        viewport: parent.height;
+        content: flick.content-height;
+        offset: -flick.content-y;
+        scrolled(to) => { flick.content-y = -to; }
+    }
+}
