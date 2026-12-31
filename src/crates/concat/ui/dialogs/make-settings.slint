@@ -8,7 +8,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph } from "../icons.slint";
 import { Button, DialogRow, DialogSection, Field } from "../primitives/modal.slint";
-import { SceneRow, SceneSelect, Words } from "scene.slint";
+import { SceneRow, SceneSegments, SceneSelect, Words } from "scene.slint";
 import {
     Dictated, MakeAct, MakeData, MakeField, MakePick, Moving, Row, Spoken
 } from "make-parts.slint";
@@ -235,6 +235,31 @@ export component AccountsPage inherits VerticalLayout {
                 label: I18n.t("make.saveCard");
                 enabled: root.data.trends-key != "";
                 clicked => { root.press(MakeAct.keep-trends-key, 0); }
+            }
+        }
+    }
+
+    DialogSection {
+        title: I18n.t("trends.tabWeek");
+        hint: I18n.t("trends.topHint");
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                horizontal-stretch: 1;
+                text: I18n.t("trends.topWanted");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                alignment: center;
+                SceneSegments {
+                    width: 220px;
+                    options: root.data.trends-tops;
+                    value: root.data.trends-top;
+                    chosen(index) => { root.chose(MakePick.trends-top, index); }
+                }
             }
         }
         DialogRow {

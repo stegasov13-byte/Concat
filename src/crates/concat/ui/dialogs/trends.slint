@@ -567,7 +567,7 @@ export component TrendsPanel inherits Rectangle {
                     alignment: center;
                     spacing: 2px;
                     Text {
-                        text: I18n.t("trends.weekly");
+                        text: root.data.trends-title;
                         color: Theme.fg;
                         font-size: 18px;
                         font-weight: 700;
@@ -582,6 +582,15 @@ export component TrendsPanel inherits Rectangle {
                         min-width: 0px;
                     }
                 }
+                if flick.width >= 680px: VerticalLayout {
+                    alignment: center;
+                    SceneSegments {
+                        width: 230px;
+                        options: root.data.trends-spans;
+                        value: root.data.trends-span;
+                        chosen(index) => { root.chose(MakePick.trends-days, index); }
+                    }
+                }
                 if root.data.trends.length > 0: VerticalLayout {
                     alignment: center;
                     Button {
@@ -592,13 +601,21 @@ export component TrendsPanel inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     Button {
-                        primary: root.data.trends.length == 0;
-                        label: root.data.trends.length == 0
-                            ? I18n.t1("trends.findFor", root.data.find-price)
-                            : I18n.t1("trends.refresh", root.data.find-price);
+                        primary: true;
+                        label: I18n.t1("trends.find", root.data.find-price);
                         enabled: root.idle && root.data.has-trends-key;
                         clicked => { root.press(MakeAct.trends-find, 0); }
                     }
+                }
+            }
+
+            if !root.on-accounts && flick.width < 680px: HorizontalLayout {
+                alignment: start;
+                SceneSegments {
+                    width: 230px;
+                    options: root.data.trends-spans;
+                    value: root.data.trends-span;
+                    chosen(index) => { root.chose(MakePick.trends-days, index); }
                 }
             }
 
@@ -608,7 +625,7 @@ export component TrendsPanel inherits Rectangle {
             }
 
             if !root.on-accounts && root.data.trends.length == 0: Words {
-                text: I18n.t("trends.weekHint");
+                text: I18n.t1("trends.weekHint", root.data.trends-wanted);
             }
             if !root.on-accounts && root.data.trends.length > 0 && root.data.trends-summary == "" && root.idle: Row {
                 Button {
@@ -773,14 +790,23 @@ export component TrendsPage inherits Rectangle {
             }
             if !root.on-channels: VerticalLayout {
                 spacing: 10px;
-                Heading { text: I18n.t("trends.weekly"); }
-                Words { text: I18n.t("trends.weekHint"); font-size: Theme.fs-sm; }
+                Heading { text: root.data.trends-title; }
+                Words { text: I18n.t1("trends.weekHint", root.data.trends-wanted); font-size: Theme.fs-sm; }
+                HorizontalLayout {
+                    alignment: start;
+                    SceneSegments {
+                        width: 230px;
+                        options: root.data.trends-spans;
+                        value: root.data.trends-span;
+                        chosen(index) => { root.chose(MakePick.trends-days, index); }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
                     Button {
                         primary: true;
-                        label: I18n.t1("trends.findFor", root.data.find-price);
+                        label: I18n.t1("trends.find", root.data.find-price);
                         enabled: root.idle && root.data.has-trends-key;
                         clicked => { root.press(MakeAct.trends-find, 0); }
                     }
