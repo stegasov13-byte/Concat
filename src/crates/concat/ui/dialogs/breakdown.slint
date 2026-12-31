@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// One clip taken apart, a page over the launch screen: what it lives on, its
+// shots and how they are joined, what is said, how and why, and what of it to
+// use in a film of one's own.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Button, Sheet } from "../primitives/modal.slint";
+import { ThinScrollbar } from "../primitives/scrollbar.slint";
+import { Tip } from "../primitives/tooltip.slint";
+import { SceneRow, Words } from "scene.slint";
+import {
+    MakeAct, MakeData, MakeFactRow, MakeLineRow, MakeShotRow, MakeSpanRow, Row
+} from "make-parts.slint";
+
+// The colour of a silence, and of each that speaks.
+global Tones {
+    pure public function of(tone: int) -> color {
+        return tone < 0 ? Theme.danger
+            : Math.mod(tone, 4) == 0 ? Theme.accent
+            : Math.mod(tone, 4) == 1 ? (Theme.dark ? #7fb0ff : #2f6fdb)
+            : Math.mod(tone, 4) == 2 ? (Theme.dark ? #d39bff : #8a3fc4)
+            : Theme.warn;
+    }
+}
+
+component Panel inherits Rectangle {
+    in property <string> title;
+    background: Theme.launch-panel;
+    border-radius: 12px;
+    vertical-stretch: 0;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        alignment: start;
+        Text {
+            text: root.title;
+            color: Theme.fg;
+            font-size: Theme.fs-lg;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+component Fact inherits Rectangle {
+    in property <MakeFactRow> fact;
+    background: Theme.launch-panel;
+    border-radius: 12px;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 3px;
+        Text {
+            text: root.fact.number;
+            color: Theme.fg;
+            font-size: 18px;
+            font-weight: 700;
+            overflow: elide;
+            min-width: 0px;
+        }
+        Text {
+            text: root.fact.name;
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            overflow: elide;
+            min-width: 0px;
+        }
+    }
+}
+
+component ShotCard inherits Rectangle {
+    in property <MakeShotRow> shot;
+
+    VerticalLayout {
+        spacing: 3px;
+        alignment: start;
+        Rectangle {
+            height: 104px;
+            border-radius: 7px;
+            clip: true;
+            background: Theme.field;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.shot.shown;
+                image-fit: cover;
+            }
+        }
+        Text {
+            height: 32px;
+            text: root.shot.name;
+            color: Theme.fg;
+            font-size: Theme.fs-sm;
+            font-weight: 600;
+            wrap: word-wrap;
+            overflow: elide;
+            min-width: 0px;
+        }
+        Text {
+            height: 16px;
+            text: root.shot.note;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            overflow: elide;
+            min-width: 0px;
+        }
+    }
+    told := TouchArea { }
+    Tip { text: root.shot.what; active: told.has-hover && root.shot.what != ""; }
+}
+
+// The shots, as wide as they are long while the shortest of them can still
+// be seen; otherwise all alike, in a strip that moves.
+component Shots inherits Rectangle {
+    in property <[MakeShotRow]> shots;
+    /// The share of the shortest.
+    in property <float> least;
+    property <length> gap: 6px;
+    property <bool> true-to-time: root.least * root.width >= 74px;
+    property <length> even: Math.max(112px, (root.width + root.gap) / Math.max(1, root.shots.length) - root.gap);
+
+    height: 158px + (strip.interactive ? 8px : 0px);
+    strip := Flickable {
+        y: 0;
+        width: 100%;
+        height: 158px;
+        content-width: root.true-to-time ? self.width
+            : Math.max(self.width, root.shots.length * (root.even + root.gap) - root.gap);
+        content-height: self.height;
+        interactive: self.content-width > self.width + 1px;
+        for shot[index] in root.shots: ShotCard {
+            x: root.true-to-time ? shot.start * root.width : index * (root.even + root.gap);
+            y: 0;
+            width: root.true-to-time
+                ? shot.share * root.width - (index == root.shots.length - 1 ? 0px : root.gap)
+                : root.even;
+            height: 158px;
+            shot: shot;
+        }
+    }
+    if strip.interactive: Rectangle {
+        y: parent.height - 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.field;
+        Rectangle {
+            x: -strip.content-x / strip.content-width * parent.width;
+            width: strip.width / strip.content-width * parent.width;
+            height: 100%;
+            border-radius: 2px;
+            background: Theme.fg-muted;
+        }
+        TouchArea {
+            clicked => {
+                strip.content-x = -Math.clamp(self.mouse-x / self.width * strip.content-width - strip.width / 2,
+                    0px, strip.content-width - strip.width);
+            }
+            moved => {
+                strip.content-x = -Math.clamp(self.mouse-x / self.width * strip.content-width - strip.width / 2,
+                    0px, strip.content-width - strip.width);
+            }
+        }
+    }
+}
+
+// Who speaks when.
+component Voices inherits Rectangle {
+    in property <[MakeSpanRow]> spans;
+    height: 8px;
+    border-radius: 4px;
+    clip: true;
+    background: Theme.field;
+    for span in root.spans: Rectangle {
+        x: span.start * root.width;
+        width: Math.max(2px, span.share * root.width);
+        height: 100%;
+        background: Tones.of(span.tone);
+    }
+}
+
+// What is said as a line of a table, its head among them.
+component WideLine inherits SceneRow {
+    in property <MakeLineRow> line;
+    in property <bool> head;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 12px;
+        Text { width: 52px; text: root.line.time; color: Theme.fg-muted; font-size: Theme.fs; }
+        Text {
+            width: 92px;
+            text: root.line.who;
+            color: root.head ? Theme.fg-muted : Tones.of(root.line.tone);
+            font-size: Theme.fs;
+            font-weight: root.head ? 400 : 700;
+            wrap: word-wrap;
+        }
+        Words {
+            horizontal-stretch: 4;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: root.line.said;
+            color: root.head ? Theme.fg-muted : Theme.fg;
+            font-weight: root.head ? 400 : 600;
+        }
+        Words {
+            horizontal-stretch: 4;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: root.line.how;
+            color: root.head ? Theme.fg-muted : Theme.fg;
+        }
+        Words { horizontal-stretch: 4; min-width: 0px; preferred-width: 0px; text: root.line.why; }
+    }
+}
+
+// The same where there is no room for a table.
+component NarrowLine inherits SceneRow {
+    in property <MakeLineRow> line;
+
+    VerticalLayout {
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: root.line.time; color: Theme.fg-muted; font-size: Theme.fs; }
+            Text {
+                horizontal-stretch: 1;
+                text: root.line.who;
+                color: Tones.of(root.line.tone);
+                font-size: Theme.fs;
+                font-weight: 700;
+                overflow: elide;
+                min-width: 0px;
+            }
+        }
+        Words { text: root.line.said; color: Theme.fg; font-weight: 600; }
+        if root.line.how != "": Words { text: root.line.how; color: Theme.fg; }
+        if root.line.why != "": Words { text: root.line.why; }
+    }
+}
+
+export component BreakdownPage inherits Sheet {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    property <bool> wide: root.width >= 760px;
+
+    open: root.data.breakdown-open;
+    title: I18n.t("breakdown.title");
+
+    Rectangle {
+        vertical-stretch: 1;
+        background: Theme.launch-page;
+
+        flick := Flickable {
+            content-width: self.width;
+            content-height: Math.max(self.height, page.preferred-height);
+            interactive: page.preferred-height > self.height;
+
+            page := VerticalLayout {
+                x: Math.max(20px, (flick.width - 1130px) / 2);
+                y: 0;
+                width: Math.min(1130px, flick.width - 40px);
+                height: self.preferred-height;
+                padding-top: 18px;
+                padding-bottom: 32px;
+                spacing: 12px;
+                alignment: start;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: root.data.breakdown-title;
+                            color: Theme.fg;
+                            font-size: 17px;
+                            font-weight: 700;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                        Words { text: root.data.breakdown-seen; }
+                    }
+                    if root.wide: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            large: true;
+                            label: I18n.t("breakdown.save");
+                            clicked => { root.press(MakeAct.breakdown-save, 0); }
+                        }
+                    }
+                    if root.wide: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            large: true;
+                            primary: true;
+                            label: I18n.t("breakdown.film");
+                            clicked => { root.press(MakeAct.breakdown-film, 0); }
+                        }
+                    }
+                }
+                if !root.wide: Row {
+                    Button {
+                        primary: true;
+                        label: I18n.t("breakdown.film");
+                        clicked => { root.press(MakeAct.breakdown-film, 0); }
+                    }
+                    Button {
+                        label: I18n.t("breakdown.save");
+                        clicked => { root.press(MakeAct.breakdown-save, 0); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    for fact in root.data.breakdown-facts: Fact { fact: fact; }
+                }
+
+                Panel {
+                    title: I18n.t("breakdown.hold");
+                    Words { text: root.data.breakdown-hold; color: Theme.fg; }
+                }
+
+                Panel {
+                    title: I18n.t("breakdown.shots");
+                    Shots {
+                        shots: root.data.breakdown-shots;
+                        least: root.data.breakdown-least;
+                    }
+                    if root.data.breakdown-spans.length > 0: Voices {
+                        spans: root.data.breakdown-spans;
+                    }
+                    if root.data.breakdown-spans.length > 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: 14px;
+                        for voice in root.data.breakdown-voices: HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 9px;
+                                    height: 9px;
+                                    border-radius: 3px;
+                                    background: Tones.of(voice.tone);
+                                }
+                            }
+                            Text {
+                                text: voice.name;
+                                color: Theme.fg-muted;
+                                font-size: Theme.fs;
+                            }
+                        }
+                    }
+                }
+
+                if root.data.breakdown-lines.length > 0: Panel {
+                    title: I18n.t("breakdown.dialogue");
+                    VerticalLayout {
+                        if root.wide: WideLine {
+                            first: true;
+                            head: true;
+                            line: {
+                                time: I18n.t("breakdown.time"),
+                                who: I18n.t("breakdown.who"),
+                                said: I18n.t("breakdown.said"),
+                                how: I18n.t("breakdown.how"),
+                                why: I18n.t("breakdown.why"),
+                            };
+                        }
+                        for line in root.wide ? root.data.breakdown-lines : []: WideLine {
+                            line: line;
+                        }
+                        for line[row] in root.wide ? [] : root.data.breakdown-lines: NarrowLine {
+                            first: row == 0;
+                            line: line;
+                        }
+                    }
+                }
+
+                if root.wide: HorizontalLayout {
+                    spacing: 12px;
+                    Panel {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        title: I18n.t("breakdown.take");
+                        Words { text: root.data.breakdown-take; color: Theme.fg; }
+                    }
+                    Panel {
+                        horizontal-stretch: 1;
+                        preferred-width: 0px;
+                        title: I18n.t("breakdown.change");
+                        Words { text: root.data.breakdown-change; color: Theme.fg; }
+                    }
+                }
+                if !root.wide: Panel {
+                    title: I18n.t("breakdown.take");
+                    Words { text: root.data.breakdown-take; color: Theme.fg; }
+                }
+                if !root.wide: Panel {
+                    title: I18n.t("breakdown.change");
+                    Words { text: root.data.breakdown-change; color: Theme.fg; }
+                }
+            }
+        }
+
+        if flick.interactive: ThinScrollbar {
+            x: parent.width - self.width - 3px;
+            y: 0;
+            height: parent.height;
+            viewport: parent.height;
+            content: flick.content-height;
+            offset: -flick.content-y;
+            scrolled(to) => { flick.content-y = -to; }
+        }
+    }
+}

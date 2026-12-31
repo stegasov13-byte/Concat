@@ -71,6 +71,8 @@ import {
     MakeShelfRow,
 } from "dialogs/make-parts.slint";
 import { MakeDialog } from "dialogs/make.slint";
+import { Watch, WatchPage } from "dialogs/watch.slint";
+import { BreakdownPage } from "dialogs/breakdown.slint";
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
@@ -209,6 +211,7 @@ export {
     CaptionsSheetData,
     SpeechSheetData,
     Speech,
+    Watch,
     VoiceoverData,
     SoundCardData,
     Sounds,
@@ -261,7 +264,7 @@ export component App inherits Window {
     }
     property <bool> sheet-open: root.export.open || root.settings.open
         || root.project-sheet.open || root.captions.open || Speech.data.open || root.scene.open
-        || root.make.open
+        || root.make.open || root.make.breakdown-open || root.make.watch-open
         || root.start.composing || root.new-voice.open;
     changed sheet-open => {
         if (!root.sheet-open) {
@@ -371,6 +374,7 @@ export component App inherits Window {
     function go-home() {
         if (root.settings.open) { root.settings-closed(); }
         if (root.export.open) { root.export-closed(); }
+        if (root.make.breakdown-open) { root.make-press(MakeAct.breakdown-close, 0); }
         if (!root.on-start) {
             root.go-to-place(2);
             root.app-menu-selected("close-project");
@@ -380,7 +384,7 @@ export component App inherits Window {
     /// then, and nothing that acts on what the sheet covers.
     property <bool> sheet-up: root.start.composing || root.export.open || root.settings.open
         || root.project-sheet.open || root.new-voice.open || root.relink.open
-        || root.confirm.open;
+        || root.confirm.open || root.make.breakdown-open || root.make.watch-open;
     /// Which floating tool card is in front: "captions" or "speech". The
     /// one opened or grabbed last; Escape closes it first.
     property <string> front-tool: "captions";
@@ -715,6 +719,10 @@ export component App inherits Window {
         // same callback. False lets the key go on up, so Escape still
         // closes a popup and Tab still moves focus.
         key-pressed(event) => {
+            if (root.make.watch-open && event.text == " ") {
+                if (!event.repeat) { root.make-press(MakeAct.watch-toggle, 0); }
+                return accept;
+            }
             // Escape closes the sheet on top, as its × does. A sheet busy
             // with a job keeps itself - its × is gone then too - and the
             // key is spent on it, not passed to the editor underneath.
@@ -736,6 +744,14 @@ export component App inherits Window {
                 }
                 if (root.start.composing) {
                     if (!root.start.busy) { root.start-dismiss(); }
+                    return accept;
+                }
+                if (root.make.watch-open) {
+                    root.make-press(MakeAct.watch-close, 0);
+                    return accept;
+                }
+                if (root.make.breakdown-open) {
+                    root.make-press(MakeAct.breakdown-close, 0);
                     return accept;
                 }
                 // The tool cards, under the sheets: the one in front first.
@@ -1083,6 +1099,31 @@ export component App inherits Window {
         canvas-changed(value) => { root.start-canvas-changed(value); }
         create => { root.start-create(); }
         dismiss-error => { root.start-dismiss-error(); }
+    }
+
+    WatchPage {
+        x: 0;
+        y: root.sheets-top;
+        width: root.width;
+        height: root.height - root.sheets-top;
+        data: root.make;
+        press(act, row) => { root.make-press(act, row); }
+    }
+
+    BreakdownPage {
+        inset-top: root.safe-area-insets.top;
+        inset-bottom: root.safe-area-insets.bottom;
+        inset-left: root.safe-area-insets.left;
+        inset-right: root.safe-area-insets.right;
+        x: 0;
+        y: root.sheets-top;
+        width: root.width;
+        height: root.height - root.sheets-top;
+        data: root.make;
+
+        closed => { root.make-press(MakeAct.breakdown-close, 0); }
+        home => { root.go-home(); }
+        press(act, row) => { root.make-press(act, row); }
     }
 
     ExportDialog {

@@ -140,23 +140,16 @@ impl MakePane {
                     // Whichever is spoken.
                     language: None,
                 };
-                let found = std::env::current_exe()
-                    .ok()
-                    .and_then(|program| {
-                        concat_speech::apart::transcribe(&program, &dirs, &request, |_| ())
-                    })
-                    .unwrap_or_else(|| transcriber.transcribe(&dirs, &request, |_| ()));
+                let found = write_down(&dirs, &transcriber, &request);
                 let _ = std::fs::remove_file(&take.path);
-                found
-                    .map(|segments| {
-                        segments
-                            .iter()
-                            .map(|segment| segment.text.trim())
-                            .filter(|text| !text.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    })
-                    .map_err(|halt| format!("{halt:?}"))
+                found.map(|segments| {
+                    segments
+                        .iter()
+                        .map(|segment| segment.text.trim())
+                        .filter(|text| !text.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
             });
             tell(MakeMsg::Heard(heard));
         }) {
@@ -206,9 +199,23 @@ impl MakePane {
     }
 }
 
+/// Writes down what is said as `request` has it, in a program of its own
+/// where there can be one.
+pub(super) fn write_down(
+    dirs: &AppDirs,
+    transcriber: &concat_speech::transcribe::Transcriber,
+    request: &concat_speech::transcribe::TranscribeRequest,
+) -> Result<Vec<concat_speech::transcribe::Segment>, String> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|program| concat_speech::apart::transcribe(&program, dirs, request, |_| ()))
+        .unwrap_or_else(|| transcriber.transcribe(dirs, request, |_| ()))
+        .map_err(|halt| format!("{halt:?}"))
+}
+
 /// The model that writes down what is said: the one in use, or any there
 /// is.
-fn model(studio: &Studio) -> Option<String> {
+pub(super) fn model(studio: &Studio) -> Option<String> {
     let models = crate::panes::settings::installed(&studio.settings.transcribers);
     models
         .iter()

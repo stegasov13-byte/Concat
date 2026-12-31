@@ -99,6 +99,14 @@ export enum MakeAct {
     trends-repeat,
     trends-study,
     trends-table,
+    watch-close,
+    watch-toggle,
+    watch-mute,
+    watch-seek,
+    watch-page,
+    breakdown-close,
+    breakdown-save,
+    breakdown-film,
     channel-add,
     channel-read,
     channel-table,
@@ -160,6 +168,8 @@ export enum MakePick {
     channel-shares,
     channel-most,
     channel-days,
+    trends-top,
+    trends-days,
 }
 
 /// One thing said in the chat of the step looked at.
@@ -262,6 +272,47 @@ export struct MakeTrendRow {
     views: string,
     likes: string,
     comments: string,
+}
+
+/// A number of a clip that was taken apart, and what it counts.
+export struct MakeFactRow {
+    number: string,
+    name: string,
+}
+
+/// A shot of it: when it begins and how long it is, as shares of the whole.
+export struct MakeShotRow {
+    shown: image,
+    name: string,
+    note: string,
+    /// What happens in it.
+    what: string,
+    start: float,
+    share: float,
+}
+
+/// Somebody who speaks, by number, or below nought a silence; as shares of
+/// the whole.
+export struct MakeSpanRow {
+    start: float,
+    share: float,
+    tone: int,
+}
+
+/// What a colour stands for.
+export struct MakeVoiceRow {
+    name: string,
+    tone: int,
+}
+
+/// Something said, or a silence.
+export struct MakeLineRow {
+    time: string,
+    who: string,
+    said: string,
+    how: string,
+    why: string,
+    tone: int,
 }
 
 /// One of the strongest clips of the channels.
@@ -416,6 +467,36 @@ export struct MakeData {
     trends-summary: string,
     trends-works: string,
     trends-ideas: string,
+
+    /// One of the trends is watched, and which.
+    watch-open: bool,
+    watch-row: int,
+
+    /// How many trends are wanted: which of the choices, and in figures.
+    trends-tops: [string],
+    trends-top: int,
+    /// Out of how many days they are to be: the choices, and which. And what
+    /// those shown are called.
+    trends-spans: [string],
+    trends-span: int,
+    trends-title: string,
+    trends-wanted: string,
+
+    /// A clip taken apart.
+    breakdown-open: bool,
+    breakdown-title: string,
+    breakdown-seen: string,
+    breakdown-facts: [MakeFactRow],
+    breakdown-hold: string,
+    breakdown-shots: [MakeShotRow],
+    /// The share of the shortest shot.
+    breakdown-least: float,
+    breakdown-spans: [MakeSpanRow],
+    breakdown-voices: [MakeVoiceRow],
+    breakdown-lines: [MakeLineRow],
+    breakdown-take: string,
+    breakdown-change: string,
+
     channel: string,
     /// Those to be read, and what is wanted of each.
     channel-names: [string],

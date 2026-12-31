@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// A clip of the trends, played over the launch screen from its address: the
+// clip at the left, whose it is and how it does at the right. What is drawn
+// changes thirty times a second, so it is not part of MakeData.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+import { Words } from "scene.slint";
+import { MakeAct, MakeData, MakeTrendRow, Moving, Row } from "make-parts.slint";
+
+export global Watch {
+    in property <image> picture;
+    /// How much of it is over, nought to one.
+    in property <float> share;
+    /// "0:09 / 0:24"
+    in property <string> time;
+    in property <bool> playing;
+    in property <bool> muted;
+    in property <bool> waiting;
+    in property <bool> failed;
+}
+
+component Mark inherits TouchArea {
+    in property <Glyph> glyph;
+    width: 32px;
+    height: 32px;
+    mouse-cursor: pointer;
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 18px;
+        tint: root.has-hover ? Theme.accent : white;
+    }
+}
+
+component Number inherits VerticalLayout {
+    in property <string> number;
+    in property <string> name;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    spacing: 2px;
+    Text {
+        text: root.number;
+        color: Theme.fg;
+        font-size: 16px;
+        font-weight: 700;
+        overflow: elide;
+        min-width: 0px;
+    }
+    Text {
+        text: root.name;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        overflow: elide;
+        min-width: 0px;
+    }
+}
+
+component Clip inherits Rectangle {
+    callback press(act: MakeAct, row: int);
+    background: black;
+    clip: true;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Watch.picture;
+        image-fit: contain;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.press(MakeAct.watch-toggle, 0); }
+    }
+    if Watch.failed: Rectangle {
+        background: #000c;
+        TouchArea { }
+        VerticalLayout {
+            padding: 24px;
+            alignment: center;
+            Words {
+                text: I18n.t("watch.failed");
+                color: white;
+                horizontal-alignment: center;
+            }
+        }
+    }
+    if !Watch.failed && Watch.waiting: Rectangle {
+        y: parent.height / 2 - 2px;
+        width: 120px;
+        height: 4px;
+        Moving { width: 100%; }
+    }
+    if !Watch.failed: Rectangle {
+        y: parent.height - self.height;
+        height: 74px;
+        background: @linear-gradient(180deg, transparent 0%, #000c 70%);
+        rail := TouchArea {
+            x: 14px;
+            y: 18px;
+            width: parent.width - 28px;
+            height: 16px;
+            mouse-cursor: pointer;
+            clicked => {
+                root.press(MakeAct.watch-seek, Math.round(Math.clamp(self.mouse-x / self.width, 0, 1) * 1000));
+            }
+            Rectangle {
+                y: 6px;
+                height: 4px;
+                border-radius: 2px;
+                background: #fff5;
+                Rectangle {
+                    x: 0;
+                    width: Math.clamp(Watch.share, 0, 1) * parent.width;
+                    height: 100%;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+        }
+        HorizontalLayout {
+            x: 8px;
+            y: 36px;
+            width: parent.width - 16px;
+            height: 32px;
+            spacing: 6px;
+            Mark {
+                glyph: Watch.playing ? Glyph.pause : Glyph.play;
+                clicked => { root.press(MakeAct.watch-toggle, 0); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Watch.time;
+                color: white;
+                font-size: Theme.fs;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Mark {
+                glyph: Watch.muted ? Glyph.volume-off : Glyph.volume;
+                clicked => { root.press(MakeAct.watch-mute, 0); }
+            }
+        }
+    }
+}
+
+export component WatchPage inherits Rectangle {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    property <int> at: root.data.watch-row;
+    property <MakeTrendRow> reel: root.data.trends[root.at];
+    property <bool> wide: root.width >= 700px;
+    property <length> tall: Math.min(700px, root.height - 48px);
+    property <length> clip-w: root.wide ? root.tall * 9 / 16 : root.width - 40px;
+
+    background: Theme.scrim;
+    visible: root.data.watch-open;
+
+    TouchArea {
+        clicked => { root.press(MakeAct.watch-close, 0); }
+    }
+
+    if root.data.watch-open: Rectangle {
+        width: root.wide ? root.clip-w + 330px : root.clip-w;
+        height: root.tall;
+        border-radius: 18px;
+        clip: true;
+        background: Theme.launch-panel;
+        TouchArea { }
+
+        if root.wide: Clip {
+            x: 0;
+            y: 0;
+            width: root.clip-w;
+            height: root.tall;
+            press(act, row) => { root.press(act, row); }
+        }
+        VerticalLayout {
+            x: root.wide ? root.clip-w : 0px;
+            width: root.wide ? 330px : root.clip-w;
+            height: root.tall;
+            padding: 20px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "@" + root.reel.owner;
+                    color: Theme.fg;
+                    font-size: Theme.fs-lg;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+                Button {
+                    label: I18n.t("common.close");
+                    clicked => { root.press(MakeAct.watch-close, 0); }
+                }
+            }
+            if !root.wide: Clip {
+                vertical-stretch: 1;
+                border-radius: 12px;
+                press(act, row) => { root.press(act, row); }
+            }
+            Text {
+                text: root.reel.title;
+                color: Theme.fg;
+                font-size: 16px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Number { number: root.reel.views; name: I18n.t("watch.views"); }
+                Number { number: root.reel.likes; name: I18n.t("watch.likes"); }
+                Number { number: root.reel.comments; name: I18n.t("watch.comments"); }
+            }
+            if root.wide && root.reel.why != "": VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: I18n.t("trends.colWhy");
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: 700;
+                }
+                Words { text: root.reel.why; color: Theme.fg; }
+            }
+            if root.wide: Rectangle { vertical-stretch: 1; }
+            Button {
+                block: true;
+                large: true;
+                primary: true;
+                enabled: root.data.trends-doing == "";
+                label: I18n.t("trends.repeat");
+                clicked => { root.press(MakeAct.trends-repeat, root.at); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    block: true;
+                    enabled: root.at > 0;
+                    label: "‹ " + I18n.t("watch.previous");
+                    clicked => { root.press(MakeAct.trends-show, root.at - 1); }
+                }
+                Button {
+                    block: true;
+                    enabled: root.at < root.data.trends.length - 1;
+                    label: I18n.t("watch.next") + " ›";
+                    clicked => { root.press(MakeAct.trends-show, root.at + 1); }
+                }
+            }
+            Button {
+                block: true;
+                ghost: true;
+                label: I18n.t("watch.page");
+                clicked => { root.press(MakeAct.watch-page, 0); }
+            }
+        }
+    }
+}

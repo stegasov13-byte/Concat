@@ -9,6 +9,7 @@
 //! press that begins one, and what it may cost stands beside it.
 
 use super::*;
+use concat_host::breakdown::{self, Breakdown, Stage, Trouble, Word};
 use concat_host::excel::{Cell, Sheet, workbook};
 use concat_host::trends::{self, Channel, Clip, Gathered, Outcome, Study, TrendError, Trends};
 
@@ -20,14 +21,17 @@ pub(crate) enum Reading {
     Study,
     /// The channels, this one of them now.
     Channel(String),
-    /// The one clip a film is made after is fetched.
-    Clip,
+    /// The one clip a film is made after is taken apart.
+    Clip(Stage),
 }
 
 /// How many of a channel's strongest clips can be asked for, and out of how
 /// many days; zero is all.
 pub(super) const MOSTS: [usize; 4] = [5, 10, 20, 0];
 pub(super) const DAYS: [i64; 3] = [90, 365, 0];
+
+/// A clip that was taken apart, with what came of it.
+pub(crate) type Taken = Result<(Clip, Breakdown), Trouble>;
 
 /// The page's state.
 #[derive(Default)]
@@ -44,6 +48,13 @@ pub(super) struct Radar {
     pub channel: String,
     pub limit: String,
     pub reading: Option<(Reading, Arc<AtomicBool>)>,
+    /// The clip that is watched, and whether without its sound.
+    pub watched: Option<watch::Watched>,
+    muted: bool,
+    /// Out of how many days clips are being looked for.
+    asked: i64,
+    /// The clip that was taken apart, and is looked at.
+    pub taken: Option<(Clip, Breakdown)>,
 }
 
 /// Dollars, as a person writes them.
@@ -113,8 +124,26 @@ impl MakePane {
                     cancel.store(true, Ordering::Relaxed);
                 }
             }
-            MakeAct::TrendsShow => {
-                if let Some(clip) = self.radar.kept.top.get(at)
+            MakeAct::TrendsShow => self.watch(at, studio),
+            MakeAct::WatchClose => self.radar.watched = None,
+            MakeAct::WatchToggle => {
+                if let Some(watched) = &mut self.radar.watched {
+                    watched.toggle();
+                }
+            }
+            MakeAct::WatchMute => {
+                if let Some(watched) = &mut self.radar.watched {
+                    self.radar.muted = watched.mute();
+                }
+            }
+            MakeAct::WatchSeek => {
+                if let Some(watched) = &self.radar.watched {
+                    watched.seek(at);
+                }
+            }
+            MakeAct::WatchPage => {
+                let watched = self.radar.watched.take();
+                if let Some(clip) = watched.and_then(|watched| self.radar.kept.top.get(watched.at))
                     && let Err(error) = crate::platform::open_link(&clip.link)
                 {
                     studio.notify(&error, true);
@@ -122,13 +151,33 @@ impl MakePane {
             }
             MakeAct::TrendsStudy => self.study(studio),
             MakeAct::TrendsRepeat => self.repeat(at, studio),
+            MakeAct::BreakdownClose => self.radar.taken = None,
+            MakeAct::BreakdownSave => {
+                if let Some((clip, taken)) = &self.radar.taken {
+                    let name = format!("{} {}", t("breakdown.title"), clip.owner);
+                    save_book(&name, &breakdown_sheets(taken), studio);
+                }
+            }
+            MakeAct::BreakdownFilm => {
+                let Some((clip, taken)) = self.radar.taken.take() else {
+                    return;
+                };
+                self.radar.open = false;
+                let ask = film_ask(&clip, &taken);
+                let pictures = some_of(&taken);
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Start(crate::panes::start::StartMsg::Film(
+                        ask, pictures,
+                    )));
+                });
+            }
             MakeAct::TrendsTable => {
                 let kept = &self.radar.kept;
                 let sheets = [
-                    clips_sheet(&t("trends.weekly"), &kept.top),
+                    clips_sheet(&trends_title(kept.top_days), &kept.top),
                     study_sheet(&kept.study),
                 ];
-                save_book(&t("trends.weekly"), &sheets, studio);
+                save_book(&trends_title(kept.top_days), &sheets, studio);
             }
             MakeAct::ChannelAdd => {
                 self.add_channels(studio);
@@ -192,6 +241,12 @@ impl MakePane {
         match pick {
             MakePick::ChannelShares => wish.sent = at == 1,
             MakePick::ChannelMost => wish.most = MOSTS.get(at).copied().unwrap_or(0),
+            MakePick::TrendsDays => {
+                self.radar.kept.days = trends::SPANS.get(at).copied().unwrap_or(trends::SPANS[2]);
+            }
+            MakePick::TrendsTop => {
+                self.radar.kept.wanted = trends::TOPS.get(at).copied().unwrap_or(trends::TOPS[3]);
+            }
             MakePick::ChannelDays => wish.days = DAYS.get(at).copied().unwrap_or(0),
             _ => return,
         }
@@ -248,7 +303,10 @@ impl MakePane {
     }
 
     fn find_week(&mut self, studio: &mut Studio) {
-        let cost = Trends::find_cost();
+        let cost = self.radar.kept.find_cost();
+        let wanted = self.radar.kept.wanted;
+        let days = self.radar.kept.days;
+        self.radar.asked = days;
         let Some(key) = self.may_spend(cost, studio) else {
             return;
         };
@@ -263,12 +321,12 @@ impl MakePane {
         let folder = folder.join(begun.as_millis().to_string());
         let language = language();
         if !start(move || {
-            let mut out = trends::find(&key, &folder, &cancel);
+            let mut out = trends::find(&key, wanted, days, &folder, &cancel);
             out.found = out.found.and_then(|clips| {
-                match eyes::choose(&clips, trends::TOP, &language, &cancel) {
+                match eyes::choose(&clips, wanted, days, &language, &cancel) {
                     Ok(fit) => {
                         log::info!("make: {} of {} trends fit", fit.len(), clips.len());
-                        let kept = trends::keep(clips, Some(&fit));
+                        let kept = trends::keep(clips, Some(&fit), wanted);
                         if kept.is_empty() {
                             Err(TrendError::NoneFit)
                         } else {
@@ -276,12 +334,12 @@ impl MakePane {
                         }
                     }
                     Err(EyesError::Cancelled) => {
-                        trends::keep(clips, Some(&[]));
+                        trends::keep(clips, Some(&[]), wanted);
                         Err(TrendError::Cancelled)
                     }
                     Err(error) => {
                         log::warn!("make: nobody chose among the trends: {error:?}");
-                        Ok(trends::keep(clips, None))
+                        Ok(trends::keep(clips, None, wanted))
                     }
                 }
             });
@@ -300,9 +358,11 @@ impl MakePane {
         let cancel: Arc<AtomicBool> = Arc::default();
         self.radar.reading = Some((Reading::Study, Arc::clone(&cancel)));
         let mut clips = self.radar.kept.top.clone();
+        let days = self.radar.kept.top_days;
         let language = language();
         if !start(move || {
-            let found = eyes::study(&mut clips, &language, &cancel).map(|study| (clips, study));
+            let found =
+                eyes::study(&mut clips, days, &language, &cancel).map(|study| (clips, study));
             tell(MakeMsg::TrendsStudied(found));
         }) {
             self.radar.reading = None;
@@ -453,8 +513,10 @@ impl MakePane {
 
     /// These are the clips of the week now.
     fn week(&mut self, clips: Vec<Clip>) {
+        self.radar.watched = None;
         let covers = self.radar.folder.join("covers");
         let before = std::mem::replace(&mut self.radar.kept.top, clips);
+        self.radar.kept.top_days = self.radar.asked;
         self.radar.kept.found = trends::today();
         self.radar.kept.study = Study::default();
         // The covers of the last list are ours to throw away.
@@ -472,8 +534,28 @@ impl MakePane {
         }
     }
 
-    /// Begins a film after a clip: it is fetched, and Claude is shown it with
-    /// what makes it do well.
+    /// Plays a clip in the window, or opens its page where that cannot be.
+    fn watch(&mut self, at: usize, studio: &mut Studio) {
+        let Some(clip) = self.radar.kept.top.get(at) else {
+            return;
+        };
+        // The one before stops first.
+        self.radar.watched = None;
+        let cover = if clip.picture.as_os_str().is_empty() {
+            slint::Image::default()
+        } else {
+            self.small(&clip.picture)
+        };
+        self.radar.watched = watch::Watched::begin(at, &clip.video, cover, self.radar.muted);
+        if self.radar.watched.is_none()
+            && let Err(error) = crate::platform::open_link(&clip.link)
+        {
+            studio.notify(&error, true);
+        }
+    }
+
+    /// Takes a clip apart, for a film to be made after it. What was made of
+    /// it before is only shown again.
     fn repeat(&mut self, at: usize, studio: &mut Studio) {
         if self.radar.reading.is_some() {
             return;
@@ -481,59 +563,260 @@ impl MakePane {
         let Some(clip) = self.radar.kept.top.get(at).cloned() else {
             return;
         };
+        self.radar.watched = None;
+        let folder = self.radar.folder.join("breakdowns");
+        if let Some(taken) = breakdown::kept(&folder, &clip) {
+            self.radar.taken = Some((clip, taken));
+            return;
+        }
+        // Said before anything is fetched: half of a clip is what is said.
+        let Some(model) = ear::model(studio) else {
+            studio.notify(&t("captions.downloadTranscriberModelFirst"), true);
+            return;
+        };
+        let dirs = studio.host.dirs.clone();
+        let transcriber = Arc::clone(&studio.host.transcriber);
         let cancel: Arc<AtomicBool> = Arc::default();
-        self.radar.reading = Some((Reading::Clip, Arc::clone(&cancel)));
-        let folder = self.radar.folder.join("shown");
+        self.radar.reading = Some((Reading::Clip(Stage::Fetching), Arc::clone(&cancel)));
+        let language = language();
         if !start(move || {
-            let (pictures, seen) = trends::shown(&clip, &folder, &cancel);
-            let ask = (!cancel.load(Ordering::Relaxed)).then(|| repeat_ask(&clip, seen));
-            tell(MakeMsg::TrendsShown(ask, pictures));
+            let hear = |video: &Path, seconds: f64| {
+                let request = concat_speech::transcribe::TranscribeRequest {
+                    path: video.to_string_lossy().into_owned(),
+                    audio_stream: None,
+                    source_start: 0.0,
+                    window: seconds,
+                    model_id: model,
+                    language: None,
+                };
+                ear::write_down(&dirs, &transcriber, &request).map(words)
+            };
+            let now = |stage| tell(MakeMsg::ClipStage(stage));
+            let taken = breakdown::study(&clip, &folder, &language, hear, &now, &cancel);
+            tell(MakeMsg::ClipTaken(Box::new(
+                taken.map(|taken| (clip, taken)),
+            )));
         }) {
             self.radar.reading = None;
             studio.notify(&t("trends.notStudied"), true);
         }
     }
 
-    /// The clip is here: with `ask` the chat about the film begins, without
-    /// it the person stopped it.
-    pub(super) fn trends_shown(&mut self, ask: Option<String>, pictures: Vec<PathBuf>) {
+    pub(super) fn clip_stage(&mut self, now: Stage) {
+        if let Some((Reading::Clip(stage), _)) = &mut self.radar.reading {
+            *stage = now;
+        }
+    }
+
+    pub(super) fn clip_taken(&mut self, found: Taken, studio: &mut Studio) {
         self.radar.reading = None;
-        let Some(ask) = ask else {
-            return;
+        let said = match found {
+            Ok(taken) => {
+                self.radar.taken = Some(taken);
+                None
+            }
+            Err(Trouble::NotFetched) => Some(t("breakdown.notFetched")),
+            Err(Trouble::Failed(why)) => Some(tf("breakdown.failed", &[&why])),
+            Err(Trouble::Eyes(error)) => eyes_trouble(&error),
         };
-        self.radar.open = false;
-        on_ui(move |studio, _, _| {
-            studio.handle(Msg::Start(crate::panes::start::StartMsg::Film(
-                ask, pictures,
-            )));
-        });
+        if let Some(said) = said {
+            studio.notify(&said, true);
+        }
     }
 }
 
-/// What Claude is told to begin a film after `clip`, which it is shown whole
-/// or, unless `seen`, by its cover.
-fn repeat_ask(clip: &Clip, seen: bool) -> String {
-    let caption: String = clip.caption.chars().take(600).collect();
-    let why = match clip.why.trim() {
-        "" => "–",
-        why => why,
-    };
-    let shown = if seen {
-        t("trends.framesShown")
-    } else {
-        t("trends.coverShown")
-    };
-    tf(
-        "trends.repeatAsk",
+/// The words of `segments`, or the segments themselves where a recogniser
+/// did not time each word.
+fn words(segments: Vec<concat_speech::transcribe::Segment>) -> Vec<Word> {
+    let word = |start, end, text: String| Word { start, end, text };
+    segments
+        .into_iter()
+        .flat_map(|segment| {
+            if segment.words.is_empty() {
+                vec![word(segment.start, segment.end, segment.text)]
+            } else {
+                let words = segment.words.into_iter();
+                words
+                    .map(|heard| word(heard.start, heard.end, heard.text))
+                    .collect()
+            }
+        })
+        .collect()
+}
+
+/// A second of a clip: 0:07,4.
+pub(super) fn second(at: f64) -> String {
+    let tenths = (at * 10.0).round() as u64;
+    let (minutes, rest) = (tenths / 600, tenths % 600);
+    let point = t("format.point");
+    format!("{minutes}:{:02}{point}{}", rest / 10, rest % 10)
+}
+
+/// How a shot begins, in words; the first does not need any.
+pub(super) fn joint(joint: breakdown::Joint) -> String {
+    match joint {
+        breakdown::Joint::First => String::new(),
+        breakdown::Joint::Cut => t("breakdown.cut"),
+        breakdown::Joint::Soft => t("breakdown.soft"),
+    }
+}
+
+/// So many pictures of the shots go with the question at most.
+const PICTURES: usize = 12;
+
+/// Pictures of the shots, from all over the clip.
+fn some_of(taken: &Breakdown) -> Vec<PathBuf> {
+    let there: Vec<&PathBuf> = taken
+        .shots
+        .iter()
+        .map(|shot| &shot.picture)
+        .filter(|picture| picture.is_file())
+        .collect();
+    let count = there.len().min(PICTURES);
+    (0..count)
+        .map(|at| there[at * there.len() / count].clone())
+        .collect()
+}
+
+/// What Claude is told to begin a film after `clip`: all that was found in
+/// it, second by second.
+fn film_ask(clip: &Clip, taken: &Breakdown) -> String {
+    let shots: Vec<String> = taken
+        .shots
+        .iter()
+        .map(|shot| {
+            let how = joint(shot.joint);
+            let how = if how.is_empty() {
+                how
+            } else {
+                format!(" ({how})")
+            };
+            let (from, to) = (second(shot.start), second(shot.end));
+            format!("{from}–{to}{how} {}. {}", shot.name, shot.what)
+        })
+        .collect();
+    let lines: Vec<String> = taken
+        .lines
+        .iter()
+        .map(|line| {
+            let who = if line.pause {
+                t("breakdown.pause")
+            } else {
+                line.who.clone()
+            };
+            let (from, to) = (second(line.start), second(line.end));
+            let said = if line.text.is_empty() {
+                String::new()
+            } else {
+                format!(" «{}»", line.text)
+            };
+            format!("{from}–{to} {who}:{said} {} → {}", line.how, line.why)
+        })
+        .collect();
+    let mut ask = tf(
+        "breakdown.ask",
         &[
             &clip.owner,
-            &clip.views.map(grouped).unwrap_or_else(|| "–".to_owned()),
-            &format!("{:.0}", clip.seconds),
-            &why,
-            &caption.replace(['«', '»'], "\""),
-            &shown,
+            &format!("{:.0}", taken.seconds),
+            &taken.hold,
+            &taken.take.join("; "),
+            &taken.change.join("; "),
+            &shots.join("\n"),
         ],
-    )
+    );
+    if !lines.is_empty() {
+        ask.push_str(&format!(
+            "\n\n{}:\n{}",
+            t("breakdown.dialogue"),
+            lines.join("\n")
+        ));
+    }
+    ask
+}
+
+/// All of `taken` as a book: what it comes to, the shots, what is said.
+fn breakdown_sheets(taken: &Breakdown) -> Vec<Sheet> {
+    let text = |text: &str| Cell::Text(text.to_owned());
+    let row = |what: String, said: &str| vec![Cell::Text(what), text(said)];
+    let round = |seconds: f64| Cell::Number((seconds * 100.0).round() / 100.0);
+    let mut rows = vec![
+        vec![t("make.colLink"), taken.link.clone()]
+            .into_iter()
+            .map(|cell| {
+                if cell.starts_with("https://") {
+                    Cell::Link(cell)
+                } else {
+                    Cell::Text(cell)
+                }
+            })
+            .collect(),
+        row(t("breakdown.hold"), &taken.hold),
+    ];
+    rows.extend(taken.take.iter().map(|said| row(t("breakdown.take"), said)));
+    let changes = taken.change.iter();
+    rows.extend(changes.map(|said| row(t("breakdown.change"), said)));
+    let mut sheets = vec![
+        Sheet {
+            name: t("breakdown.title"),
+            columns: vec![(format!("@{}", taken.owner), 30), (String::new(), 140)],
+            rows,
+        },
+        Sheet {
+            name: t("breakdown.shots"),
+            columns: vec![
+                (t("breakdown.from"), 12),
+                (t("breakdown.to"), 12),
+                (t("breakdown.joint"), 16),
+                (t("breakdown.shot"), 34),
+                (t("breakdown.what"), 110),
+            ],
+            rows: taken
+                .shots
+                .iter()
+                .map(|shot| {
+                    vec![
+                        round(shot.start),
+                        round(shot.end),
+                        Cell::Text(joint(shot.joint)),
+                        text(&shot.name),
+                        text(&shot.what),
+                    ]
+                })
+                .collect(),
+        },
+    ];
+    if !taken.lines.is_empty() {
+        sheets.push(Sheet {
+            name: t("breakdown.dialogue"),
+            columns: vec![
+                (t("breakdown.from"), 12),
+                (t("breakdown.to"), 12),
+                (t("breakdown.who"), 18),
+                (t("breakdown.said"), 60),
+                (t("breakdown.how"), 60),
+                (t("breakdown.why"), 60),
+            ],
+            rows: taken
+                .lines
+                .iter()
+                .map(|line| {
+                    vec![
+                        round(line.start),
+                        round(line.end),
+                        if line.pause {
+                            Cell::Text(t("breakdown.pause"))
+                        } else {
+                            text(&line.who)
+                        },
+                        text(&line.text),
+                        text(&line.how),
+                        text(&line.why),
+                    ]
+                })
+                .collect(),
+        });
+    }
+    sheets
 }
 
 /// The clips of all `channels`, those seen most first.
@@ -666,6 +949,15 @@ fn channels_sheet(channels: &[Channel]) -> Sheet {
     }
 }
 
+/// What the clips of the last `days` are called.
+pub(super) fn trends_title(days: i64) -> String {
+    match days {
+        ..=1 => t("trends.daily"),
+        2 => t("trends.twoDays"),
+        _ => t("trends.weekly"),
+    }
+}
+
 /// What Claude said of them.
 fn study_sheet(study: &Study) -> Sheet {
     let row = |what: String, said: &String| vec![Cell::Text(what), Cell::Text(said.clone())];
@@ -753,6 +1045,13 @@ mod tests {
     }
 
     #[test]
+    fn a_minute_has_sixty_seconds() {
+        let shown = |at| second(at).replace(&t("format.point"), ",");
+        assert_eq!(shown(7.44), "0:07,4");
+        assert_eq!(shown(59.96), "1:00,0");
+    }
+
+    #[test]
     fn every_row_has_a_cell_for_every_column() {
         let clip = Clip {
             views: Some(200),
@@ -766,7 +1065,14 @@ mod tests {
             ..Channel::default()
         }];
         let study = study_sheet(&Study::default());
-        for sheet in [week, channels_sheet(&channels), overview(&channels), study] {
+        let taken = Breakdown {
+            shots: vec![breakdown::Shot::default()],
+            lines: vec![breakdown::Line::default()],
+            ..Breakdown::default()
+        };
+        let mut sheets = breakdown_sheets(&taken);
+        sheets.extend([week, channels_sheet(&channels), overview(&channels), study]);
+        for sheet in sheets {
             assert_eq!(sheet.columns.len(), sheet.rows[0].len());
         }
     }

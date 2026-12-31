@@ -20,6 +20,7 @@
 //! and cancels through flags, and the caller decides which thread it runs on.
 
 pub mod awake;
+pub mod breakdown;
 pub mod browser;
 pub mod brush;
 pub mod capcut;
@@ -68,6 +69,7 @@ pub mod sounds;
 pub mod srt;
 pub mod stabilize;
 pub mod steps;
+pub mod stream;
 pub mod templates;
 #[cfg(test)]
 mod test_doc;

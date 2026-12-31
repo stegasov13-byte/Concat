@@ -50,6 +50,7 @@ mod out;
 mod radar;
 mod shelf;
 mod show;
+mod watch;
 
 use accounts::Signing;
 use cards::Confirm;
@@ -146,9 +147,9 @@ pub enum MakeMsg {
     ChannelNow(String),
     ChannelsRead(f64, concat_host::trends::Gathered),
     ChannelsStudied(Result<concat_host::trends::Study, EyesError>),
-    /// The clip a film is made after was fetched: what to ask Claude, unless
-    /// it was stopped, and the pictures out of it.
-    TrendsShown(Option<String>, Vec<PathBuf>),
+    /// How far the clip that is taken apart is, and what came of it.
+    ClipStage(concat_host::breakdown::Stage),
+    ClipTaken(Box<radar::Taken>),
     /// The clips of the week with why they do well, and what they share.
     TrendsStudied(Result<(Vec<concat_host::trends::Clip>, concat_host::trends::Study), EyesError>),
 }
@@ -743,7 +744,8 @@ impl MakePane {
             MakeMsg::OutChosen(path) => self.out.clip = Some(path),
             MakeMsg::Published(found) => self.published(found, studio),
             MakeMsg::TrendsRead(reserved, brought) => self.trends_read(reserved, brought, studio),
-            MakeMsg::TrendsShown(ask, pictures) => self.trends_shown(ask, pictures),
+            MakeMsg::ClipStage(stage) => self.clip_stage(stage),
+            MakeMsg::ClipTaken(found) => self.clip_taken(*found, studio),
             MakeMsg::TrendsStudied(found) => self.trends_studied(found, studio),
             MakeMsg::ChannelNow(name) => self.channel_now(name),
             MakeMsg::ChannelsRead(reserved, out) => self.channels_read(reserved, out, studio),
@@ -898,6 +900,14 @@ impl MakePane {
             | MakeAct::TrendsRepeat
             | MakeAct::TrendsStudy
             | MakeAct::TrendsTable
+            | MakeAct::WatchClose
+            | MakeAct::WatchToggle
+            | MakeAct::WatchMute
+            | MakeAct::WatchSeek
+            | MakeAct::WatchPage
+            | MakeAct::BreakdownClose
+            | MakeAct::BreakdownSave
+            | MakeAct::BreakdownFilm
             | MakeAct::ChannelAdd
             | MakeAct::ChannelRead
             | MakeAct::ChannelTable
@@ -1066,7 +1076,11 @@ impl MakePane {
                     shown.kind = index;
                 }
             }
-            MakePick::ChannelShares | MakePick::ChannelMost | MakePick::ChannelDays => {
+            MakePick::ChannelShares
+            | MakePick::ChannelMost
+            | MakePick::ChannelDays
+            | MakePick::TrendsTop
+            | MakePick::TrendsDays => {
                 self.radar_chose(pick, at, studio);
             }
             MakePick::ModelWrite
