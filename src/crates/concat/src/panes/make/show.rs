@@ -4,13 +4,15 @@
 //! What the window shows of the Create card.
 
 use super::cards::{Progress, Remedy, progress};
-use super::radar::{DAYS, MOSTS, called, dollars, grouped, strongest};
+use super::radar::{self, DAYS, MOSTS, called, dollars, grouped, strongest};
 use super::*;
 use crate::studio::sync;
 use crate::ui::{
-    MakeAccountRow, MakeCardRow, MakeChangeRow, MakeFoundRow, MakeJobRow, MakePictureRow,
-    MakeReelRow, MakeSaidRow, MakeShelfRow, MakeTrendRow,
+    MakeAccountRow, MakeCardRow, MakeChangeRow, MakeFactRow, MakeFoundRow, MakeJobRow, MakeLineRow,
+    MakePictureRow, MakeReelRow, MakeSaidRow, MakeShelfRow, MakeShotRow, MakeSpanRow, MakeTrendRow,
+    MakeVoiceRow,
 };
+use concat_host::breakdown::Stage;
 use concat_host::dreamina::{image_free, image_ratios, image_sizes};
 use concat_host::eyes::{Change, What};
 use concat_host::skills::SETS;
@@ -36,6 +38,13 @@ pub(super) struct Lists {
     reels: Rc<VecModel<MakeReelRow>>,
     trends: Rc<VecModel<MakeTrendRow>>,
     channels: Rc<VecModel<MakeFoundRow>>,
+    tops: Rc<VecModel<SharedString>>,
+    days: Rc<VecModel<SharedString>>,
+    facts: Rc<VecModel<MakeFactRow>>,
+    shots: Rc<VecModel<MakeShotRow>>,
+    spans: Rc<VecModel<MakeSpanRow>>,
+    legend: Rc<VecModel<MakeVoiceRow>>,
+    lines: Rc<VecModel<MakeLineRow>>,
     shares: Rc<VecModel<SharedString>>,
     channel_names: Rc<VecModel<SharedString>>,
     mosts: Rc<VecModel<SharedString>>,
@@ -290,7 +299,7 @@ impl MakePane {
     }
 
     /// A small copy of the picture in `file`, read once.
-    fn small(&self, file: &Path) -> slint::Image {
+    pub(super) fn small(&self, file: &Path) -> slint::Image {
         self.thumbs
             .borrow_mut()
             .entry(file.to_owned())
@@ -577,6 +586,24 @@ impl MakePane {
         data.trends_limit = radar.limit.as_str().into();
         data.trends_spent = dollars(kept.spent()).into();
         data.trends_most = dollars(kept.limit).into();
+        let tops = concat_host::trends::TOPS;
+        data.trends_tops = put_names(&self.lists.tops, tops.map(|top| top.to_string()));
+        let place = tops.iter().position(|top| *top == kept.wanted);
+        data.trends_top = place.unwrap_or(tops.len() - 1) as i32;
+        let spans = concat_host::trends::SPANS;
+        data.trends_spans = put_names(
+            &self.lists.days,
+            [t("trends.today"), t("trends.days"), t("trends.week")],
+        );
+        let place = spans.iter().position(|days| *days == kept.days);
+        data.trends_span = place.unwrap_or(spans.len() - 1) as i32;
+        let shown = if kept.top.is_empty() {
+            kept.days
+        } else {
+            kept.top_days
+        };
+        data.trends_title = radar::trends_title(shown).into();
+        data.trends_wanted = kept.wanted.to_string().into();
         // The launch screen shows them too.
         if !radar.open && self.project.is_some() {
             return;
@@ -585,12 +612,18 @@ impl MakePane {
             None => String::new(),
             Some((_, cancel)) if cancel.load(Ordering::Relaxed) => t("trends.stopping"),
             Some((Reading::Week, _)) => t("trends.finding"),
-            Some((Reading::Clip, _)) => t("trends.fetching"),
+            Some((Reading::Clip(stage), _)) => match stage {
+                Stage::Fetching => t("trends.fetching"),
+                Stage::Frames => t("breakdown.frames"),
+                Stage::Speech => t("breakdown.speech"),
+                Stage::Watching(part, parts) => tf("breakdown.watching", &[part, parts]),
+                Stage::Concluding => t("breakdown.concluding"),
+            },
             Some((Reading::Study, _)) => t("trends.studying"),
             Some((Reading::Channel(name), _)) => tf("trends.reading", &[name]),
         }
         .into();
-        data.find_price = dollars(concat_host::trends::Trends::find_cost()).into();
+        data.find_price = dollars(kept.find_cost()).into();
         if !kept.found.is_empty() {
             data.trends_found = tf("trends.found", &[&kept.found]).into();
         }
@@ -638,6 +671,154 @@ impl MakePane {
         );
         data.channel = radar.channel.as_str().into();
         self.channels_data(data);
+        if let Some(watched) = &radar.watched {
+            data.watch_open = true;
+            data.watch_row = watched.at as i32;
+        }
+        self.breakdown_data(data);
+    }
+
+    /// The clip that was taken apart.
+    fn breakdown_data(&self, data: &mut MakeData) {
+        let Some((clip, taken)) = &self.radar.taken else {
+            return;
+        };
+        let seconds = |length: f64| tf("breakdown.seconds", &[&tenth(length)]);
+        let whole = taken.looked.max(0.1);
+        let share = |length: f64| (length / whole) as f32;
+        data.breakdown_open = true;
+        data.breakdown_title = tf("breakdown.of", &[&clip.owner]).into();
+        let mut seen = tf(
+            "breakdown.seen",
+            &[&grouped(taken.frames as u64), &tenth(taken.rate)],
+        );
+        if taken.seconds - taken.looked > 1.0 {
+            let part = tf("breakdown.onlyFirst", &[&seconds(taken.looked)]);
+            seen = format!("{seen} {part}");
+        }
+        data.breakdown_seen = seen.into();
+
+        let mut facts = vec![
+            (seconds(taken.seconds), t("breakdown.length")),
+            (taken.shots.len().to_string(), t("breakdown.count")),
+            (seconds(taken.usual()), t("breakdown.usual")),
+        ];
+        if let Some(first) = taken.first_word() {
+            facts.push((seconds(first), t("breakdown.firstWord")));
+            facts.push((seconds(taken.silent()), t("breakdown.silent")));
+        }
+        data.breakdown_facts = put(
+            &self.lists.facts,
+            facts
+                .into_iter()
+                .map(|(number, name)| MakeFactRow {
+                    number: number.into(),
+                    name: name.into(),
+                })
+                .collect(),
+        );
+        data.breakdown_hold = taken.hold.as_str().into();
+        data.breakdown_least = taken
+            .shots
+            .iter()
+            .map(|shot| share(shot.end - shot.start))
+            .fold(1.0, f32::min);
+        data.breakdown_shots = put(
+            &self.lists.shots,
+            taken
+                .shots
+                .iter()
+                .map(|shot| {
+                    let how = radar::joint(shot.joint);
+                    let length = seconds(shot.end - shot.start);
+                    MakeShotRow {
+                        shown: if shot.picture.as_os_str().is_empty() {
+                            slint::Image::default()
+                        } else {
+                            self.small(&shot.picture)
+                        },
+                        name: shot.name.as_str().into(),
+                        note: if how.is_empty() {
+                            length
+                        } else {
+                            format!("{length} · {how}")
+                        }
+                        .into(),
+                        what: shot.what.as_str().into(),
+                        start: share(shot.start),
+                        share: share(shot.end - shot.start),
+                    }
+                })
+                .collect(),
+        );
+
+        // Whoever speaks first has the first colour.
+        let mut voices: Vec<&str> = Vec::new();
+        for line in taken.lines.iter().filter(|line| !line.pause) {
+            if !voices.contains(&line.who.as_str()) {
+                voices.push(&line.who);
+            }
+        }
+        let tone = |line: &concat_host::breakdown::Line| {
+            let at = voices.iter().position(|who| *who == line.who);
+            if line.pause {
+                -1
+            } else {
+                at.unwrap_or(0) as i32
+            }
+        };
+        let mut legend: Vec<MakeVoiceRow> = voices
+            .iter()
+            .enumerate()
+            .map(|(at, who)| MakeVoiceRow {
+                name: (*who).into(),
+                tone: at as i32,
+            })
+            .collect();
+        if taken.lines.iter().any(|line| line.pause) {
+            legend.push(MakeVoiceRow {
+                name: t("breakdown.silence").into(),
+                tone: -1,
+            });
+        }
+        data.breakdown_voices = put(&self.lists.legend, legend);
+        data.breakdown_spans = put(
+            &self.lists.spans,
+            taken
+                .lines
+                .iter()
+                .map(|line| MakeSpanRow {
+                    start: share(line.start),
+                    share: share(line.end - line.start),
+                    tone: tone(line),
+                })
+                .collect(),
+        );
+        data.breakdown_lines = put(
+            &self.lists.lines,
+            taken
+                .lines
+                .iter()
+                .map(|line| MakeLineRow {
+                    time: radar::second(line.start).into(),
+                    who: if line.pause {
+                        t("breakdown.pause").into()
+                    } else {
+                        line.who.as_str().into()
+                    },
+                    said: if line.pause {
+                        seconds(line.end - line.start).into()
+                    } else {
+                        format!("«{}»", line.text).into()
+                    },
+                    how: line.how.as_str().into(),
+                    why: line.why.as_str().into(),
+                    tone: tone(line),
+                })
+                .collect(),
+        );
+        data.breakdown_take = points(&taken.take);
+        data.breakdown_change = points(&taken.change);
     }
 
     /// The channels, and the strongest of their clips.
