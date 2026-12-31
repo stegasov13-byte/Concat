@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 import { MakeAct, MakeData, MakeField, MakePick, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
-import { TrendsPage } from "dialogs/trends.slint";
+import { TrendsPage, TrendsPanel } from "dialogs/trends.slint";
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Button, CopyChip, Modal } from "primitives/modal.slint";
@@ -837,6 +837,7 @@ component PosterAction inherits Rectangle {
     in property <string> label;
 
     callback clicked();
+    out property <bool> lit: touch.has-hover;
 
     width: 28px;
     height: 28px;
@@ -865,215 +866,6 @@ component PosterAction inherits Rectangle {
     Tip {
         text: root.label;
         active: touch.has-hover;
-    }
-}
-
-// One project: its poster, inset in the card like a print on a mount, its
-// running time over the poster's corner, and under it its name, when it
-// was last worked on, and its frame - drawn as a shape beside the numbers,
-// since the poster is cut to the card's shape and cannot say upright from
-// wide. Flat on the panel until the pointer is on it. Show in folder and Remove come up over the poster on hover - or
-// stay there, where there is no hover. A project whose folder has gone
-// keeps its card, greyed, saying so, with Remove always up.
-component PosterCard inherits Pressable {
-    in property <RecentProjectData> project;
-    /// No pointer to hover with, so the actions stay out.
-    in property <bool> touchy;
-    /// Show in folder: a desk's, which has a file manager to show it in.
-    in property <bool> can-reveal;
-
-    callback opened();
-    callback forgotten();
-    callback revealed();
-
-    property <length> inset: 8px;
-    // The buttons sit inside the card's own touch area, so `lit` holds
-    // while the pointer is on one. Their own hover must not be counted in
-    // here: it reached this through a change handler, which runs after the
-    // `if` below is re-evaluated, so the buttons were destroyed before it
-    // could keep them, came back under the pointer, and went again (#748).
-    property <bool> actions: root.touchy || root.lit || root.ring || root.project.missing;
-
-    label: root.project.name;
-    clicked => { root.opened(); }
-    deleted => { root.forgotten(); }
-    radius: 22px;
-    background: root.lit ? Theme.launch-raised : Theme.launch-raised.with-alpha(0);
-
-    animate background { duration: 120ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-
-    poster := Rectangle {
-        x: root.inset;
-        y: root.inset;
-        width: root.width - 2 * root.inset;
-        // The frame is always this shape, poster or not, so a poster that
-        // arrives late moves nothing on the page.
-        height: self.width * 9 / 16;
-        border-radius: 15px;
-        background: Theme.launch-well;
-        clip: true;
-
-        if root.project.poster.width > 0 && !root.project.missing: Image {
-            width: parent.width;
-            height: parent.height;
-            source: root.project.poster;
-            image-fit: cover;
-        }
-
-        if root.project.poster.width == 0 && !root.project.missing: Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            glyph: Glyph.film;
-            size: 20px;
-            weight: 1.5;
-            tint: Theme.fg-dim;
-        }
-
-        if root.project.missing: VerticalLayout {
-            alignment: center;
-            spacing: 8px;
-
-            HorizontalLayout {
-                alignment: center;
-                Icon {
-                    glyph: Glyph.folder;
-                    size: 20px;
-                    weight: 1.5;
-                    tint: Theme.fg-dim;
-                }
-            }
-
-            Text {
-                text: I18n.t("start.folderNotFound");
-                color: Theme.fg-muted;
-                font-size: Theme.fs;
-                horizontal-alignment: center;
-            }
-        }
-
-        // The running time, where every video site puts it.
-        if root.project.length != "": Rectangle {
-            x: parent.width - self.width - 8px;
-            y: parent.height - self.height - 8px;
-            width: length-text.preferred-width + 12px;
-            height: 20px;
-            border-radius: Theme.r-sm;
-            background: Theme.scrim;
-
-            length-text := Text {
-                text: root.project.length;
-                color: Theme.on-scrim;
-                font-family: Theme.font-technical;
-                font-size: Theme.fs-sm;
-                font-weight: Theme.weight-title;
-                vertical-alignment: center;
-                horizontal-alignment: center;
-            }
-        }
-
-        if root.actions: HorizontalLayout {
-            x: parent.width - self.preferred-width - 8px;
-            y: 8px;
-            height: 28px;
-            width: self.preferred-width;
-            spacing: 6px;
-
-            if root.can-reveal && !root.project.missing: PosterAction {
-                glyph: Glyph.folder;
-                label: I18n.t("start.showInFolder");
-                clicked => { root.revealed(); }
-            }
-
-            PosterAction {
-                glyph: Glyph.close;
-                label: I18n.t("start.removeFromList");
-                clicked => { root.forgotten(); }
-            }
-        }
-    }
-
-    VerticalLayout {
-        x: root.inset + 6px;
-        y: poster.y + poster.height + 10px;
-        width: root.width - 2 * root.inset - 12px;
-        height: self.preferred-height;
-        spacing: 3px;
-
-        Text {
-            text: root.project.name;
-            color: root.project.missing ? Theme.fg-muted : Theme.fg;
-            font-size: Theme.fs-xl;
-            font-weight: Theme.weight-title;
-            overflow: elide;
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            // Where it was, for one that has gone: the one thing worth
-            // knowing about a folder that is not there.
-            Text {
-                horizontal-stretch: 1;
-                text: root.project.missing ? root.project.path : root.project.when
-                    + (root.project.step == "" ? "" : " · " + root.project.step);
-                color: Theme.fg-dim;
-                font-size: Theme.fs-sm;
-                overflow: elide;
-            }
-
-            if !root.project.missing: FrameFact {
-                frame: root.project.frame;
-                ratio: root.project.ratio;
-            }
-        }
-    }
-}
-
-// The projects as a grid of posters.
-//
-// `grid-cols-[repeat(auto-fill,minmax(220px,1fr))]`, arithmetic instead of
-// a layout: Slint has no auto-fill grid, and a GridLayout wants its cells
-// named at compile time, which a model cannot do. Same as the bin's grid in
-// workspace/media-pane.slint.
-component ProjectsGrid inherits Rectangle {
-    in property <[RecentProjectData]> recents;
-    in property <bool> enabled: true;
-    in property <bool> touchy;
-    in property <bool> can-reveal;
-
-    callback opened(path: string);
-    callback forgotten(path: string);
-    callback revealed(path: string);
-
-    property <length> gap: 12px;
-    property <length> min-card: 220px;
-    /// A card is flat until the pointer is on it, so what the eye lines up
-    /// is its poster, not its edge: the cards reach past the grid's own
-    /// width by their inset, and the posters end where the page's margins
-    /// do.
-    property <length> bleed: 8px;
-    property <length> span: root.width + 2 * root.bleed;
-    property <int> cols: Math.max(1,
-        Math.floor((root.span + root.gap) / (root.min-card + root.gap)));
-    property <length> card-w: (root.span - (root.cols - 1) * root.gap) / root.cols;
-    /// The inset poster, and the name and the line under it.
-    property <length> card-h: (root.card-w - 16px) * 9 / 16 + 64px;
-    property <int> rows: Math.ceil(root.recents.length / root.cols);
-
-    height: Math.max(0px, root.rows * (root.card-h + root.gap) - root.gap);
-
-    for project[index] in root.recents: PosterCard {
-        x: Math.mod(index, root.cols) * (root.card-w + root.gap) - root.bleed;
-        y: Math.floor(index / root.cols) * (root.card-h + root.gap);
-        width: root.card-w;
-        height: root.card-h;
-        project: project;
-        enabled: root.enabled;
-        touchy: root.touchy;
-        can-reveal: root.can-reveal;
-        opened => { root.opened(project.path); }
-        forgotten => { root.forgotten(project.path); }
-        revealed => { root.revealed(project.path); }
     }
 }
 
@@ -1195,6 +987,94 @@ component ProjectRow inherits Pressable {
     }
 }
 
+// One project as a line of the wide page's column: the poster upright, as the
+// films are, the name, and when it was worked on. Showing it in its folder
+// and taking it off the list come up with the pointer.
+component ProjectLine inherits Pressable {
+    in property <RecentProjectData> project;
+
+    callback opened();
+    callback forgotten();
+    callback revealed();
+
+    property <bool> near: root.lit || reveal.lit || forget.lit;
+
+    label: root.project.name;
+    radius: 10px;
+    clicked => { root.opened(); }
+    deleted => { root.forgotten(); }
+    height: 76px;
+    background: root.near || root.down ? Theme.launch-raised : Colors.transparent;
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 11px;
+
+        Rectangle {
+            width: 46px;
+            border-radius: 8px;
+            background: Theme.launch-well;
+            clip: true;
+
+            if root.project.poster.width > 0 && !root.project.missing: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.project.poster;
+                image-fit: cover;
+            }
+            if root.project.poster.width == 0 || root.project.missing: Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: root.project.missing ? Glyph.folder : Glyph.film;
+                size: 16px;
+                weight: 1.5;
+                tint: Theme.fg-dim;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text {
+                text: root.project.name;
+                color: root.project.missing ? Theme.fg-muted : Theme.fg;
+                font-size: Theme.fs-lg;
+                font-weight: Theme.weight-title;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Text {
+                text: root.project.missing ? I18n.t("start.folderNotFound")
+                    : root.project.when
+                + (root.project.step == "" ? "" : " · " + root.project.step)
+                + (root.project.length == "" ? "" : " · " + root.project.length);
+                color: Theme.fg-dim;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+                min-width: 0px;
+            }
+        }
+    }
+
+    reveal := PosterAction {
+        x: root.width - 2 * self.width - 12px;
+        y: (root.height - self.height) / 2;
+        visible: root.near && !root.project.missing;
+        glyph: Glyph.folder;
+        label: I18n.t("start.showInFolder");
+        clicked => { root.revealed(); }
+    }
+    forget := PosterAction {
+        x: root.width - self.width - 8px;
+        y: (root.height - self.height) / 2;
+        visible: root.near;
+        glyph: Glyph.close;
+        label: I18n.t("start.removeFromList");
+        clicked => { root.forgotten(); }
+    }
+}
+
 // The search over the projects: a pill with the glass at its start and a
 // cross at its end once there is something to clear.
 component SearchField inherits Rectangle {
@@ -1300,63 +1180,18 @@ struct HomeLink {
     external: bool,
 }
 
-// One of the sidebar's verbs: a mark and a word, centred. The primary one
-// is the page's ink turned into a surface, the way the website's one light
-// pill is; the others are a step up from the panel they sit on.
-component SideButton inherits Pressable {
-    in property <Glyph> glyph;
-    in property <string> title;
-    in property <bool> primary;
-
-    property <color> ink: root.primary ? Theme.launch-page : Theme.fg;
-
-    label: root.title;
-    radius: 12px;
-    height: 44px;
-    background: root.primary
-        ? (root.down ? Theme.fg.with-alpha(0.82) : root.lit ? Theme.fg.with-alpha(0.9) : Theme.fg)
-        : (root.lit || root.down ? Theme.launch-field : Theme.launch-raised);
-    opacity: root.enabled ? 1.0 : 0.45;
-
-    animate background { duration: 120ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-
-    HorizontalLayout {
-        alignment: center;
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 9px;
-
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                glyph: root.glyph;
-                size: 16px;
-                weight: root.primary ? 2.3 : 1.9;
-                tint: root.ink;
-            }
-        }
-
-        Text {
-            text: root.title;
-            color: root.ink;
-            font-size: Theme.fs-xl;
-            font-weight: Theme.weight-title;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-}
-
 // One of the page's links, as a line: a mark, the word, and an arrow out
 // when it opens a web page. The foot of the sidebar is a column of them,
 // and the narrow page's foot a list.
 component SideLink inherits Pressable {
     in property <HomeLink> item;
+    /// It is what the page shows.
+    in property <bool> chosen;
 
     label: root.item.title;
     radius: 9px;
     height: 34px;
-    background: root.lit || root.down ? Theme.launch-raised : Colors.transparent;
+    background: root.chosen ? Theme.launch-field : root.lit || root.down ? Theme.launch-raised : Colors.transparent;
 
     animate background { duration: 120ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
 
@@ -1370,14 +1205,14 @@ component SideLink inherits Pressable {
             Icon {
                 glyph: root.item.glyph;
                 size: 15px;
-                tint: root.lit ? Theme.fg : Theme.fg-muted;
+                tint: root.lit || root.chosen ? Theme.fg : Theme.fg-muted;
             }
         }
 
         Text {
             horizontal-stretch: 1;
             text: root.item.title;
-            color: root.lit ? Theme.fg : Theme.fg-muted;
+            color: root.lit || root.chosen ? Theme.fg : Theme.fg-muted;
             font-size: Theme.fs-lg;
             vertical-alignment: center;
             overflow: elide;
@@ -1392,125 +1227,6 @@ component SideLink inherits Pressable {
             }
         }
     }
-}
-
-// The order the projects are in: two words in a well, the one in force on
-// a raised thumb. The search field's height, corners and ground, so the
-// two read as one set of tools.
-component SortSwitch inherits Rectangle {
-    in property <string> first;
-    in property <string> second;
-    in property <int> current;
-
-    callback changed(index: int);
-
-    property <bool> ring;
-    // From the words' *preferred* widths: both segments are as wide as the
-    // longer word needs, in whatever language.
-    property <length> seg-w: Math.max(one.preferred-width, two.preferred-width) + 30px;
-
-    width: 2 * root.seg-w + 6px;
-    height: 38px;
-    border-radius: 12px;
-    background: Theme.launch-well;
-
-    fs := FocusScope {
-        // :focus-visible - keyboard focus only, as in ChipRow.
-        focus-gained(reason) => {
-            root.ring = reason == FocusReason.tab-navigation;
-        }
-        focus-lost(reason) => {
-            root.ring = false;
-        }
-        key-pressed(event) => {
-            if (event.text == Key.RightArrow || event.text == Key.LeftArrow
-                || event.text == Key.UpArrow || event.text == Key.DownArrow) {
-                root.changed(root.current == 0 ? 1 : 0);
-                return EventResult.accept;
-            }
-            return EventResult.reject;
-        }
-    }
-
-    Rectangle {
-        x: 3px + (root.current == 1 ? root.seg-w : 0px);
-        y: 3px;
-        width: root.seg-w;
-        height: parent.height - 6px;
-        border-radius: 9px;
-        background: Theme.launch-field;
-
-        animate x { duration: 180ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-    }
-
-    one := Text {
-        x: 3px;
-        y: 0;
-        width: root.seg-w;
-        height: parent.height;
-        text: root.first;
-        color: root.current == 0 || touch-one.has-hover ? Theme.fg : Theme.fg-muted;
-        font-size: Theme.fs-lg;
-        font-weight: Theme.weight-title;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-
-        animate color { duration: 140ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-    }
-
-    two := Text {
-        x: 3px + root.seg-w;
-        y: 0;
-        width: root.seg-w;
-        height: parent.height;
-        text: root.second;
-        color: root.current == 1 || touch-two.has-hover ? Theme.fg : Theme.fg-muted;
-        font-size: Theme.fs-lg;
-        font-weight: Theme.weight-title;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-
-        animate color { duration: 140ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-    }
-
-    touch-one := TouchArea {
-        x: 0;
-        width: 3px + root.seg-w;
-        mouse-cursor: pointer;
-        clicked => {
-            fs.focus();
-            root.changed(0);
-        }
-    }
-
-    touch-two := TouchArea {
-        x: 3px + root.seg-w;
-        width: root.seg-w + 3px;
-        mouse-cursor: pointer;
-        clicked => {
-            fs.focus();
-            root.changed(1);
-        }
-    }
-
-    FocusRing {
-        active: root.ring;
-        radius: 12px;
-    }
-}
-
-// The greeting: the one display-sized line in the app, set the way the
-// website sets its headline - medium weight, tight tracking - in the
-// page's plain ink. On the wide page it is the projects' heading, the way
-// a music player's "Good evening" is the heading of what you played last.
-component Greeting inherits Text {
-    in property <bool> returning;
-
-    text: root.returning ? I18n.t("start.welcomeBack") : I18n.t("start.welcome");
-    color: Theme.fg;
-    font-weight: 500;
-    letter-spacing: -0.8px;
-    vertical-alignment: center;
 }
 
 // The section headings: a title, and room at the end of its row for what
@@ -1624,25 +1340,147 @@ global Links {
 
 // ── the screen ───────────────────────────────────────────────────────────
 
+// What is to be made, said before anything else: with Claude from an idea, or
+// cut by hand.
+component IdeaStrip inherits Rectangle {
+    in property <MakeData> data;
+    in property <bool> busy;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback compose();
+
+    height: 176px;
+    HorizontalLayout {
+        alignment: center;
+        padding-top: 16px;
+        VerticalLayout {
+            width: Math.min(760px, root.width - 40px);
+            spacing: 8px;
+            Text {
+                text: I18n.t("make.whatFilm");
+                color: Theme.fg;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            Writing {
+                value: root.data.idea;
+                box-height: 78px;
+                edited(text) => { root.edited(MakeField.idea, text); }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Mic {
+                    field: Spoken.idea;
+                    hear-field: root.data.hear-field;
+                    hear-state: root.data.hear-state;
+                    press(act, row) => { root.press(act, row); }
+                }
+                Button {
+                    glyph: Glyph.image;
+                    square: true;
+                    label: I18n.t("make.attach");
+                    clicked => { root.press(MakeAct.attach, 0); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.data.attached;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    label: I18n.t("trends.title");
+                    clicked => { root.press(MakeAct.trends-open, 0); }
+                }
+                Button {
+                    label: I18n.t("make.plainCut");
+                    enabled: !root.busy;
+                    clicked => { root.compose(); }
+                }
+                Button {
+                    primary: true;
+                    glyph: Glyph.sparkle;
+                    label: I18n.t("make.filmWithClaude");
+                    enabled: root.data.idea != "" && !root.busy;
+                    clicked => { root.press(MakeAct.create-film, 0); }
+                }
+            }
+        }
+    }
+}
+
+// The same in the wide page's column.
+component IdeaCard inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <bool> busy;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback compose();
+
+    padding: 16px;
+    spacing: 9px;
+    Text {
+        text: I18n.t("make.whatFilm");
+        color: Theme.fg;
+        font-size: 18px;
+        font-weight: 700;
+    }
+    Writing {
+        value: root.data.idea;
+        box-height: 112px;
+        edited(text) => { root.edited(MakeField.idea, text); }
+    }
+    if root.data.attached != "": Text {
+        text: root.data.attached;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        overflow: elide;
+        min-width: 0px;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Mic {
+            field: Spoken.idea;
+            hear-field: root.data.hear-field;
+            hear-state: root.data.hear-state;
+            press(act, row) => { root.press(act, row); }
+        }
+        Button {
+            glyph: Glyph.image;
+            square: true;
+            label: I18n.t("make.attach");
+            clicked => { root.press(MakeAct.attach, 0); }
+        }
+        Button {
+            horizontal-stretch: 1;
+            label: I18n.t("make.plainCut");
+            enabled: !root.busy;
+            clicked => { root.compose(); }
+        }
+    }
+    Button {
+        primary: true;
+        glyph: Glyph.sparkle;
+        label: I18n.t("make.filmWithClaude");
+        enabled: root.data.idea != "" && !root.busy;
+        clicked => { root.press(MakeAct.create-film, 0); }
+    }
+}
+
 // The wide page: a desk's window, from 680px across to a 4K screen.
 //
-// Two panels on the window's ground, the shape a creative tool's home has:
-//
-// - a sidebar that stays put: the verbs at its head - New project, Open
-//   project and, where CapCut has drafts here, Import - then what is new in
-//   this version, and the page's links as a column of lines at its foot;
-// - the projects, in a panel of their own that takes every pixel the
-//   sidebar leaves and scrolls by itself, so the verbs and the links never
-//   leave the screen however many projects there are.
+// A column that stays put, with everything the person begins from: what is to
+// be made, the two things to look at beside it, and their projects. The rest
+// of the window is the week's trends, or the accounts.
 component WideHome inherits Rectangle {
     in property <[RecentProjectData]> recents;
     in property <int> recents-total;
     in property <string> query;
-    in property <int> sort;
     in property <bool> busy;
-    in property <string> version;
     /// CapCut has drafts on this machine, which can come in as projects.
     in property <bool> capcut;
+    in property <MakeData> make;
 
     callback compose();
     callback open();
@@ -1651,215 +1489,185 @@ component WideHome inherits Rectangle {
     callback forget-recent(path: string);
     callback reveal-recent(path: string);
     callback search-edited(query: string);
-    callback sort-changed(sort: int);
     callback link(name: string);
+    callback make-press(act: MakeAct, row: int);
+    callback make-edited(field: MakeField, text: string);
+    callback make-chose(pick: MakePick, index: int);
 
     /// Between the panels, and between them and the window's edges.
     property <length> gutter: 12px;
-    /// The title strip is the margin above; the panels start just under it.
-    property <length> top: 4px;
-    property <length> panel-h: root.height - root.top - root.gutter;
-    property <length> side-w: root.width >= 1180px ? 248px : 216px;
-    /// The margin the projects keep from their panel's edges.
-    property <length> inset: Math.max(20px, Math.min(36px, main.width / 28));
-    property <bool> searchable: root.recents-total > 8;
-    property <length> greeting-size: Math.max(26px, Math.min(32px, main.width / 34));
-    /// No room for the greeting and the tools on one row.
-    property <bool> stacked: main.width < 820px;
+    property <length> side-w: Math.max(264px, Math.min(340px, root.width * 0.25));
+    property <bool> on-accounts;
 
-    // ── the sidebar ──────────────────────────────────────────────────
-    side := Rectangle {
+    VerticalLayout {
         x: root.gutter;
-        y: root.top;
+        y: 4px;
         width: root.side-w;
-        height: root.panel-h;
-        border-radius: 18px;
-        background: Theme.launch-panel;
+        height: root.height - 4px - root.gutter;
+        spacing: root.gutter;
 
-        property <int> verbs: root.capcut ? 3 : 2;
-        property <length> verbs-h: self.verbs * 44px + (self.verbs - 1) * 8px;
-        property <length> links-h: Links.desk.length * 34px;
-
-        VerticalLayout {
-            padding: 12px;
-            spacing: 8px;
-
-            SideButton {
-                primary: true;
-                glyph: Glyph.plus;
-                title: I18n.t("start.newProject");
-                enabled: !root.busy;
-                clicked => { root.compose(); }
+        Rectangle {
+            border-radius: 18px;
+            background: Theme.launch-panel;
+            height: idea.preferred-height;
+            idea := IdeaCard {
+                data: root.make;
+                busy: root.busy;
+                press(act, row) => { root.make-press(act, row); }
+                edited(field, text) => { root.make-edited(field, text); }
+                compose => { root.compose(); }
             }
+        }
 
-            SideButton {
-                glyph: Glyph.folder;
-                title: I18n.t("start.openProject");
-                enabled: !root.busy;
-                clicked => { root.open(); }
+        Rectangle {
+            border-radius: 18px;
+            background: Theme.launch-panel;
+            height: sides.preferred-height;
+            sides := VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                SideLink {
+                    height: 38px;
+                    item: { name: "", glyph: Glyph.trending, external: false, title: I18n.t("trends.weekly") };
+                    chosen: !root.on-accounts;
+                    clicked => { root.on-accounts = false; }
+                }
+                SideLink {
+                    height: 38px;
+                    item: { name: "", glyph: Glyph.chart, external: false, title: I18n.t("trends.account") };
+                    chosen: root.on-accounts;
+                    clicked => { root.on-accounts = true; }
+                }
             }
+        }
 
-            if root.capcut: SideButton {
-                glyph: Glyph.import;
-                title: I18n.t("start.importCapcut");
-                enabled: !root.busy;
-                clicked => { root.import-capcut(); }
-            }
-
-            Rectangle { vertical-stretch: 1; }
+        projects := Rectangle {
+            vertical-stretch: 1;
+            min-height: 120px;
+            border-radius: 18px;
+            background: Theme.launch-panel;
+            clip: true;
 
             VerticalLayout {
-                padding-top: 4px;
+                padding-top: 14px;
+                padding-bottom: 8px;
+                spacing: 8px;
 
-                for item in Links.desk: SideLink {
-                    item: item;
-                    clicked => { root.link(item.name); }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: I18n.t("start.myProjects");
+                        color: Theme.fg;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    if root.capcut: Button {
+                        glyph: Glyph.import;
+                        square: true;
+                        label: I18n.t("start.importCapcut");
+                        enabled: !root.busy;
+                        clicked => { root.import-capcut(); }
+                    }
+                    Button {
+                        label: I18n.t("nav.open");
+                        enabled: !root.busy;
+                        clicked => { root.open(); }
+                    }
+                    Button {
+                        glyph: Glyph.plus;
+                        square: true;
+                        label: I18n.t("start.newProject");
+                        enabled: !root.busy;
+                        clicked => { root.compose(); }
+                    }
+                }
+
+                if root.recents-total > 8: HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    SearchField {
+                        horizontal-stretch: 1;
+                        sunken: true;
+                        text: root.query;
+                        placeholder: I18n.t("start.searchProjects");
+                        edited(text) => { root.search-edited(text); }
+                    }
+                }
+
+                area := Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    flick := Flickable {
+                        content-width: self.width;
+                        content-height: Math.max(self.height, list.preferred-height);
+                        interactive: list.preferred-height > self.height;
+                        list := VerticalLayout {
+                            x: 0;
+                            y: 0;
+                            width: flick.width;
+                            height: self.preferred-height;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            alignment: start;
+                            if root.recents.length == 0: VerticalLayout {
+                                padding: 8px;
+                                Text {
+                                    text: root.recents-total == 0
+                                        ? I18n.t("start.noProjectsYet")
+                                        : I18n.t1("start.noMatches", root.query);
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.fs;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            for project in root.recents: ProjectLine {
+                                project: project;
+                                enabled: !root.busy;
+                                opened => { root.open-recent(project.path); }
+                                forgotten => { root.forget-recent(project.path); }
+                                revealed => { root.reveal-recent(project.path); }
+                            }
+                        }
+                    }
+                    if flick.interactive: ThinScrollbar {
+                        x: parent.width - self.width - 3px;
+                        y: 0;
+                        height: parent.height;
+                        viewport: parent.height;
+                        content: flick.content-height;
+                        offset: -flick.content-y;
+                        scrolled(to) => { flick.content-y = -to; }
+                    }
+                }
+
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    for item in Links.desk: SideLink {
+                        item: item;
+                        clicked => { root.link(item.name); }
+                    }
                 }
             }
         }
     }
 
-    // ── the projects ─────────────────────────────────────────────────
-    main := Rectangle {
-        x: side.x + side.width + root.gutter;
-        y: root.top;
+    TrendsPanel {
+        x: root.gutter + root.side-w + root.gutter;
+        y: 4px;
         width: root.width - self.x - root.gutter;
-        height: root.panel-h;
-        border-radius: 18px;
-        background: Theme.launch-panel;
-        clip: true;
-
-        flick := Flickable {
-            content-width: self.width;
-            content-height: Math.max(self.height, body.preferred-height);
-            interactive: body.preferred-height > self.height;
-
-            body := VerticalLayout {
-                x: 0;
-                y: 0;
-                width: flick.width;
-                height: self.preferred-height;
-                padding: root.inset;
-                padding-top: root.inset + 2px;
-                alignment: start;
-
-                // ── the head ─────────────────────────────────────────
-                // One row: the greeting, which is the projects' heading,
-                // and at its end what works on them - the order and the
-                // search - once there are more than a page of them: by
-                // the time there are more than a screen holds, the eye is
-                // not a search.
-                if !root.stacked: HorizontalLayout {
-                    height: 44px;
-                    spacing: 10px;
-
-                    Greeting {
-                        returning: root.recents-total > 0;
-                        font-size: root.greeting-size;
-                    }
-
-                    Rectangle { horizontal-stretch: 1; }
-
-                    if root.searchable: VerticalLayout {
-                        alignment: center;
-                        SortSwitch {
-                            first: I18n.t("start.sortRecent");
-                            second: I18n.t("start.sortName");
-                            current: root.sort;
-                            changed(index) => { root.sort-changed(index); }
-                        }
-                    }
-
-                    if root.searchable: VerticalLayout {
-                        alignment: center;
-                        SearchField {
-                            width: Math.min(300px, main.width * 0.3);
-                            sunken: true;
-                            text: root.query;
-                            placeholder: I18n.t("start.searchProjects");
-                            edited(text) => { root.search-edited(text); }
-                        }
-                    }
-                }
-
-                // The same, in a panel too narrow for one row - a small
-                // window, or a language with longer words: the greeting
-                // over the tools, the search taking what the order leaves.
-                if root.stacked: VerticalLayout {
-                    spacing: 14px;
-
-                    HorizontalLayout {
-                        alignment: start;
-                        Greeting {
-                            returning: root.recents-total > 0;
-                            font-size: root.greeting-size;
-                            max-width: main.width - 2 * root.inset;
-                            wrap: word-wrap;
-                        }
-                    }
-
-                    if root.searchable: HorizontalLayout {
-                        spacing: 10px;
-
-                        SearchField {
-                            horizontal-stretch: 1;
-                            sunken: true;
-                            text: root.query;
-                            placeholder: I18n.t("start.searchProjects");
-                            edited(text) => { root.search-edited(text); }
-                        }
-
-                        SortSwitch {
-                            first: I18n.t("start.sortRecent");
-                            second: I18n.t("start.sortName");
-                            current: root.sort;
-                            changed(index) => { root.sort-changed(index); }
-                        }
-                    }
-                }
-
-                // What Concat is, for someone who has just met it.
-                if root.recents-total == 0: VerticalLayout {
-                    padding-top: 6px;
-                    Text {
-                        text: I18n.t("start.welcomeNote");
-                        color: Theme.fg-muted;
-                        font-size: Theme.fs-xl;
-                        wrap: word-wrap;
-                    }
-                }
-
-                Rectangle { height: root.recents-total == 0 ? 24px : 14px; }
-
-                if root.recents-total == 0: EmptyProjects { }
-
-                if root.recents-total > 0 && root.recents.length == 0: Text {
-                    text: I18n.t1("start.noMatches", root.query);
-                    color: Theme.fg-muted;
-                    font-size: Theme.fs-lg;
-                    wrap: word-wrap;
-                }
-
-                ProjectsGrid {
-                    recents: root.recents;
-                    enabled: !root.busy;
-                    can-reveal: true;
-                    opened(path) => { root.open-recent(path); }
-                    forgotten(path) => { root.forget-recent(path); }
-                    revealed(path) => { root.reveal-recent(path); }
-                }
-            }
-        }
-
-        if flick.interactive: ThinScrollbar {
-            x: parent.width - self.width - 3px;
-            y: 0;
-            height: parent.height;
-            viewport: parent.height;
-            content: flick.content-height;
-            offset: -flick.content-y;
-            scrolled(to) => { flick.content-y = -to; }
-        }
+        height: root.height - 4px - root.gutter;
+        data: root.make;
+        on-accounts: root.on-accounts;
+        press(act, row) => { root.make-press(act, row); }
+        edited(field, text) => { root.make-edited(field, text); }
+        chose(pick, index) => { root.make-chose(pick, index); }
     }
 }
 
@@ -2033,76 +1841,6 @@ component NarrowHome inherits Rectangle {
     }
 }
 
-// What is to be made, said before anything else: with Claude from an idea, or
-// cut by hand.
-component IdeaStrip inherits Rectangle {
-    in property <MakeData> data;
-    in property <bool> busy;
-    callback press(act: MakeAct, row: int);
-    callback edited(field: MakeField, text: string);
-    callback compose();
-
-    height: 176px;
-    HorizontalLayout {
-        alignment: center;
-        padding-top: 16px;
-        VerticalLayout {
-            width: Math.min(760px, root.width - 40px);
-            spacing: 8px;
-            Text {
-                text: I18n.t("make.whatFilm");
-                color: Theme.fg;
-                font-size: 17px;
-                font-weight: 700;
-            }
-            Writing {
-                value: root.data.idea;
-                box-height: 78px;
-                edited(text) => { root.edited(MakeField.idea, text); }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                Mic {
-                    field: Spoken.idea;
-                    hear-field: root.data.hear-field;
-                    hear-state: root.data.hear-state;
-                    press(act, row) => { root.press(act, row); }
-                }
-                Button {
-                    glyph: Glyph.image;
-                    square: true;
-                    label: I18n.t("make.attach");
-                    clicked => { root.press(MakeAct.attach, 0); }
-                }
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.data.attached;
-                    color: Theme.fg-muted;
-                    font-size: Theme.fs-sm;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Button {
-                    label: I18n.t("trends.title");
-                    clicked => { root.press(MakeAct.trends-open, 0); }
-                }
-                Button {
-                    label: I18n.t("make.plainCut");
-                    enabled: !root.busy;
-                    clicked => { root.compose(); }
-                }
-                Button {
-                    primary: true;
-                    glyph: Glyph.sparkle;
-                    label: I18n.t("make.filmWithClaude");
-                    enabled: root.data.idea != "" && !root.busy;
-                    clicked => { root.press(MakeAct.create-film, 0); }
-                }
-            }
-        }
-    }
-}
-
 // The launch screen: the window's own ground under all of it - no card
 // round the whole thing, no shadow. A setup screen is not a dialog floating
 // over something; it *is* the window. Two shapes by the width it is given,
@@ -2147,7 +1885,7 @@ export component StartScreen inherits Rectangle {
     background: Theme.launch-page;
     clip: true;
 
-    idea := IdeaStrip {
+    if root.narrow && !root.make.trends-open: IdeaStrip {
         x: 0;
         y: 0;
         width: root.width;
@@ -2156,7 +1894,6 @@ export component StartScreen inherits Rectangle {
         press(act, row) => { root.make-press(act, row); }
         edited(field, text) => { root.make-edited(field, text); }
         compose => { root.compose(); }
-        visible: !root.make.trends-open;
     }
 
     if root.make.trends-open: TrendsPage {
@@ -2169,15 +1906,12 @@ export component StartScreen inherits Rectangle {
     }
 
     if !root.narrow && !root.make.trends-open: WideHome {
-        y: idea.height;
         width: root.width;
-        height: root.height - idea.height;
+        height: root.height;
         recents: root.recents;
         recents-total: root.recents-total;
         query: root.query;
-        sort: root.sort;
         busy: root.busy;
-        version: root.version;
         capcut: root.capcut;
         compose => { root.compose(); }
         open => { root.open(); }
@@ -2186,14 +1920,17 @@ export component StartScreen inherits Rectangle {
         forget-recent(path) => { root.forget-recent(path); }
         reveal-recent(path) => { root.reveal-recent(path); }
         search-edited(query) => { root.search-edited(query); }
-        sort-changed(sort) => { root.sort-changed(sort); }
         link(name) => { root.link(name); }
+        make: root.make;
+        make-press(act, row) => { root.make-press(act, row); }
+        make-edited(field, text) => { root.make-edited(field, text); }
+        make-chose(pick, index) => { root.make-chose(pick, index); }
     }
 
     if root.narrow && !root.make.trends-open: NarrowHome {
-        y: idea.height;
+        y: 176px;
         width: root.width;
-        height: root.height - idea.height;
+        height: root.height - 176px;
         recents: root.recents;
         recents-total: root.recents-total;
         query: root.query;

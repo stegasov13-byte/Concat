@@ -4,9 +4,13 @@
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Glyph, Icon } from "icons.slint";
+import { HomePill, Places, Strip } from "primitives/nav.slint";
 import { AddPaneButton, PaneKind } from "workspace/pane-switcher.slint";
 
 // The custom title bar.
+//
+// It opens on Home, which is in the same place on every screen, and has the
+// places a film is worked on in its middle; see nav.slint.
 //
 // On macOS the native traffic lights are overlaid: platform.rs hides the real
 // title bar (titlebar_transparent + title_hidden + fullsize_content_view) and
@@ -111,9 +115,9 @@ export component TitleBar inherits Rectangle {
     in property <string> project-name: I18n.t("common.untitledProject");
     /// "saved", "saving…" — the little truth beside the name. Empty hides it.
     in property <string> status: I18n.t("common.saved");
-    /// Leaves room for the traffic lights and drops nothing else; on other
-    /// platforms the strip starts at the left edge.
-    in property <bool> macos: true;
+    /// Which of the places is on screen: making the film, a scene of it, or
+    /// the player, whose menus, panels and export the others have no use for.
+    in property <int> place: 2;
     /// The launch screen's face: the theme toggle and the window buttons,
     /// and nothing else. The menus act on a project, the panel picker and
     /// Export act on an edit, and on this screen there is neither — a strip
@@ -156,13 +160,15 @@ export component TitleBar inherits Rectangle {
     in property <int> keyboard-menu: -1;
     in property <int> keyboard-token;
     callback open-settings();
-    callback open-scene();
-    callback open-make();
+    callback home();
+    callback go(place: int);
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     callback export-clicked();
 
-    height: 32px;
+    height: Strip.height;
+    /// The player's own controls are shown.
+    property <bool> cutting: !root.minimal && !root.covered && root.place == 2;
     // The window's ground, not a panel's: the strip is the frame the panes
     // float in, and it reads as one with the gutters between them.
     background: root.deep ? Theme.launch-page : Theme.page;
@@ -201,25 +207,27 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    HorizontalLayout {
+    left := HorizontalLayout {
         x: 0;
         y: 0;
-        width: parent.width;
+        width: self.preferred-width;
         height: parent.height;
-        padding-left: root.macos ? 80px : 8px;
-        // No right padding when the strip ends in its own buttons: the close
-        // button belongs in the corner, not eight pixels shy of it.
-        padding-right: root.own-buttons ? 0px : 8px;
+        padding-left: Strip.lead;
         spacing: 2px;
 
-        // No mark and no wordmark: the strip opens on the menus. A window
-        // does not need to say whose it is on every frame, and the launch
-        // screen's heading already carries the name where it means something.
+        if !root.covered: VerticalLayout {
+            alignment: center;
+            padding-right: 6px;
+            HomePill {
+                current: root.minimal;
+                clicked => { root.home(); }
+            }
+        }
 
         // Each label reports its own position rather than a fixed one: they
         // are sized from their text, so where "View" starts depends on how
         // long "File" and "Edit" are.
-        if !root.minimal && !root.covered: file := MenuLabel {
+        if root.cutting: file := MenuLabel {
             label: I18n.t("titleBar.file");
             current: root.menu == 0;
             clicked => {
@@ -232,7 +240,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
         }
-        if !root.minimal && !root.covered: edit := MenuLabel {
+        if root.cutting: edit := MenuLabel {
             label: I18n.t("titleBar.edit");
             current: root.menu == 1;
             clicked => {
@@ -245,7 +253,7 @@ export component TitleBar inherits Rectangle {
                 }
             }
         }
-        if !root.minimal && !root.covered: view := MenuLabel {
+        if root.cutting: view := MenuLabel {
             label: I18n.t("titleBar.view");
             current: root.menu == 2;
             clicked => {
@@ -259,24 +267,58 @@ export component TitleBar inherits Rectangle {
             }
         }
 
-        if !root.minimal && !root.covered: MenuLabel {
-            label: I18n.t("make.title");
-            clicked => { root.open-make(); }
-        }
+    }
 
-        if !root.minimal && !root.covered: MenuLabel {
-            label: I18n.t("scene.title");
-            clicked => { root.open-scene(); }
+    // The places, in the middle of the window for as long as what is before
+    // them leaves it free.
+    centre := HorizontalLayout {
+        visible: !root.minimal && !root.covered;
+        x: Math.max(left.preferred-width + 10px, (parent.width - self.preferred-width) / 2);
+        y: 0;
+        width: self.preferred-width;
+        height: parent.height;
+        VerticalLayout {
+            alignment: center;
+            Places {
+                names: [
+                    I18n.t("make.title"),
+                    I18n.t("scene.title"),
+                    I18n.t("make.plainCut"),
+                ];
+                current: root.place;
+                chosen(index) => { root.go(index); }
+            }
         }
+    }
 
-        Rectangle { horizontal-stretch: 1; }
+    HorizontalLayout {
+        x: centre.x + centre.width + 12px;
+        y: 0;
+        width: Math.max(0px, parent.width - self.x);
+        height: parent.height;
+        // No right padding when the strip ends in its own buttons: the close
+        // button belongs in the corner, not eight pixels shy of it.
+        padding-right: root.own-buttons ? 0px : 8px;
+        spacing: 6px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.minimal || root.covered ? ""
+                : root.project-name + (root.status == "" ? "" : " · " + root.status);
+            color: Theme.fg-muted;
+            font-size: Theme.fs;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+        }
 
         // Beside Settings, because it is the same sort of thing: neither one
         // is about the project, both are about the window you are looking at
         // it through. A seat's own corner button changes or closes that seat;
         // this is the only place a seat can be brought into existence, which
         // is why it lives on the window and not in a pane.
-        if !root.minimal && !root.covered: VerticalLayout {
+        if root.cutting: VerticalLayout {
             alignment: center;
             AddPaneButton {
                 added(kind) => { root.add-pane(kind); }
@@ -298,7 +340,7 @@ export component TitleBar inherits Rectangle {
             }
         }
 
-        if !root.minimal && !root.covered: VerticalLayout {
+        if root.cutting: VerticalLayout {
             alignment: center;
             padding-left: 4px;
 
@@ -353,36 +395,6 @@ export component TitleBar inherits Rectangle {
                 danger: true;
                 enabled: root.can-close;
                 clicked => { root.close(); }
-            }
-        }
-    }
-
-    // Centre: the project name, placed against the whole strip rather than
-    // laid out, so it stays centred in the window and not in whatever space
-    // the menus leave over.
-    centre := HorizontalLayout {
-        visible: !root.minimal;
-        x: (parent.width - self.preferred-width) / 2;
-        y: 0;
-        width: self.preferred-width;
-        height: parent.height;
-        spacing: 6px;
-
-        VerticalLayout {
-            alignment: center;
-            Text {
-                text: root.project-name;
-                color: Theme.fg-muted;
-                font-size: Theme.fs;
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Text {
-                text: root.status;
-                color: Theme.fg-dim;
-                font-size: Theme.fs-xs;
             }
         }
     }

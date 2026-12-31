@@ -88,6 +88,7 @@ import {
     StartScreen,
 } from "start.slint";
 import { TitleBar } from "title-bar.slint";
+import { Strip } from "primitives/nav.slint";
 import {
     AppliedEntryData,
     AppliedParamData,
@@ -333,6 +334,7 @@ export component App inherits Window {
     in property <string> project-name: I18n.t("common.untitledProject");
     in property <string> project-status: I18n.t("common.saved");
     in property <bool> macos;
+    changed macos => { Strip.lead = root.macos ? 80px : 8px; }
     /// A sheet with pages of its own is the whole window, inside its safe
     /// area in any window too narrow for it to float as a card with room
     /// around it.
@@ -342,7 +344,38 @@ export component App inherits Window {
     /// them, and an export left a window that could not be minimised,
     /// moved or closed until it was done (#751). Over it on a Mac, whose
     /// traffic lights are the window's and float over any sheet.
-    property <length> sheets-top: root.own-window-buttons ? 32px : 0px;
+    property <length> sheets-top: root.own-window-buttons ? Strip.height : 0px;
+    /// Making the film or one scene is on screen, in the player's place.
+    property <bool> on-page: !root.on-start && !root.sheets-fill
+        && (root.make.open || root.scene.open);
+    property <length> page-top: root.sheets-fill ? 0px
+        : Strip.height + root.safe-area-insets.top;
+    property <bool> on-scene: root.scene.open && (root.front-tool == "scene" || !root.make.open);
+    /// 0 making the film, 1 a scene, 2 the player.
+    property <int> place: !root.on-page ? 2 : root.on-scene ? 1 : 0;
+
+    function go-to-place(place: int) {
+        if (place == 0) {
+            root.front-tool = "make";
+            root.make-open();
+        } else if (place == 1) {
+            root.front-tool = "scene";
+            root.scene-open();
+        } else {
+            root.make-closed();
+            root.scene-closed();
+        }
+    }
+
+    /// To the main page from wherever one is; the project is saved.
+    function go-home() {
+        if (root.settings.open) { root.settings-closed(); }
+        if (root.export.open) { root.export-closed(); }
+        if (!root.on-start) {
+            root.go-to-place(2);
+            root.app-menu-selected("close-project");
+        }
+    }
     /// A sheet is up. The strip keeps the window's buttons and its drag
     /// then, and nothing that acts on what the sheet covers.
     property <bool> sheet-up: root.start.composing || root.export.open || root.settings.open
@@ -757,6 +790,7 @@ export component App inherits Window {
             return reject;
         }
 
+        init => { Strip.lead = root.macos ? 80px : 8px; }
         VerticalLayout {
             width: 100%;
             height: 100%;
@@ -773,7 +807,7 @@ export component App inherits Window {
             // No strip under the full-screen preview, which has the window
             // to itself; Escape, its own button and its chord give it back.
             if !(Editor.preview-full && !root.on-start): TitleBar {
-                macos: root.macos;
+                place: root.place;
                 minimal: root.on-start;
                 deep: root.on-start;
                 project-name: root.project-name;
@@ -785,10 +819,10 @@ export component App inherits Window {
                 keyboard-menu: root.keyboard-menu;
                 keyboard-token: root.keyboard-menu-token;
                 menu-opened(index, at-x, keyboard) => {
-                    // Under the strip, which is 32px tall - both measured
+                    // Under the strip - both measured
                     // from the window's corner, past the system's bars.
                     appmenu.request-x = at-x + root.safe-area-insets.left;
-                    appmenu.request-y = 32px + root.safe-area-insets.top;
+                    appmenu.request-y = Strip.height + root.safe-area-insets.top;
                     root.menu-by-keyboard = keyboard;
                     root.menu-opened(index);
                 }
@@ -805,14 +839,10 @@ export component App inherits Window {
                 toggle-maximize => { root.titlebar-toggle-maximize(); }
                 minimize => { root.titlebar-minimize(); }
                 close => { root.titlebar-close(); }
-                open-scene => {
-                    root.front-tool = "scene";
-                    root.scene-open();
+                home => {
+                    if (!root.on-start) { root.go-home(); }
                 }
-                open-make => {
-                    root.front-tool = "make";
-                    root.make-open();
-                }
+                go(place) => { root.go-to-place(place); }
                 open-settings => { root.open-settings(); }
                 add-pane(kind) => { Editor.dock-add(kind); }
                 export-clicked => { root.export-clicked(); }
@@ -931,18 +961,18 @@ export component App inherits Window {
         }
 
         MakeDialog {
-            fill: root.sheets-fill;
-            floating: !root.sheets-fill;
+            fill: true;
+            page: !root.sheets-fill;
             z: root.front-tool == "make" ? 1 : 0;
             raised => { root.front-tool = "make"; }
-            inset-top: root.safe-area-insets.top;
+            inset-top: root.sheets-fill ? root.safe-area-insets.top : 0px;
             inset-bottom: root.safe-area-insets.bottom;
             inset-left: root.safe-area-insets.left;
             inset-right: root.safe-area-insets.right;
             x: 0;
-            y: 0;
+            y: root.page-top;
             width: root.width;
-            height: root.height;
+            height: root.height - root.page-top;
             data: root.make;
 
             closed => { root.make-closed(); }
@@ -955,18 +985,18 @@ export component App inherits Window {
         }
 
         SceneDialog {
-            fill: root.sheets-fill;
-            floating: !root.sheets-fill;
+            fill: true;
+            page: !root.sheets-fill;
             z: root.front-tool == "scene" ? 1 : 0;
             raised => { root.front-tool = "scene"; }
-            inset-top: root.safe-area-insets.top;
+            inset-top: root.sheets-fill ? root.safe-area-insets.top : 0px;
             inset-bottom: root.safe-area-insets.bottom;
             inset-left: root.safe-area-insets.left;
             inset-right: root.safe-area-insets.right;
             x: 0;
-            y: 0;
+            y: root.page-top;
             width: root.width;
-            height: root.height;
+            height: root.height - root.page-top;
             data: root.scene;
 
             closed => { root.scene-closed(); }
@@ -988,7 +1018,11 @@ export component App inherits Window {
             choose-file(index) => { root.scene-choose-file(index); }
             build => { root.scene-build(); }
             review => { root.scene-review(); }
-            go-to(index) => { root.scene-go-to(index); }
+            go-to(index) => {
+                // The clip is in the player.
+                root.go-to-place(2);
+                root.scene-go-to(index);
+            }
             cancel => { root.scene-cancel(); }
             sign-in => { root.scene-sign-in(); }
         }
@@ -1068,6 +1102,7 @@ export component App inherits Window {
         seek(seconds) => { Editor.seek(seconds); }
 
         closed => { root.export-closed(); }
+        home => { root.go-home(); }
         name-edited(name) => { root.export-name-edited(name); }
         browse => { root.export-browse(); }
         rate-changed(index) => { root.export-rate-changed(index); }
@@ -1105,6 +1140,7 @@ export component App inherits Window {
         // where the keymap listens and what the bindings above live on.
         focus-keys => { keys.focus(); }
         closed => { root.settings-closed(); }
+        home => { root.go-home(); }
         page-changed(index) => { root.settings-page-changed(index); }
         make: root.make;
         make-press(act, row) => { root.make-press(act, row); }
