@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+
+// The way about the program, the same on every screen: Home at the head of
+// the strip, the way back beside it where a screen was opened from another,
+// and the three places a film is worked on in the middle.
+
+export global Strip {
+    /// How tall the strip is, on the window and at the head of a sheet.
+    out property <length> height: 38px;
+    /// Where it begins: past the traffic lights on a Mac.
+    in-out property <length> lead: 8px;
+}
+
+export component NavPill inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> label;
+    /// This is where one is.
+    in property <bool> current;
+    callback clicked();
+
+    property <color> ink: root.current ? Theme.on-accent : Theme.fg;
+
+    width: text.preferred-width + 38px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.current ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : (touch.has-hover ? Theme.line-strong : Theme.field);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    animate background { duration: 100ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+
+    Icon {
+        x: 11px;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 13px;
+        tint: root.ink;
+    }
+    text := Text {
+        x: 28px;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        color: root.ink;
+        font-size: Theme.fs;
+        font-weight: 600;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component HomePill inherits NavPill {
+    glyph: Glyph.home;
+    label: I18n.t("nav.home");
+}
+
+export component BackPill inherits NavPill {
+    glyph: Glyph.chevron-left;
+    label: I18n.t("nav.back");
+}
+
+// The head of a sheet: what the strip has, in the strip's own place, and the
+// sheet's name.
+export component SheetHead inherits Rectangle {
+    in property <string> title;
+    /// False while a job is running that leaving would lose.
+    in property <bool> leavable: true;
+    callback home();
+    callback back();
+
+    height: Strip.height;
+    Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        padding-left: Strip.lead;
+        padding-right: 12px;
+        spacing: 8px;
+        if root.leavable: VerticalLayout {
+            alignment: center;
+            HomePill { clicked => { root.home(); } }
+        }
+        if root.leavable: VerticalLayout {
+            alignment: center;
+            BackPill { clicked => { root.back(); } }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            color: Theme.fg;
+            font-size: Theme.fs-lg;
+            font-weight: Theme.weight-title;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+        }
+    }
+}
+
+// The places a film is worked on, one of which is on screen.
+export component Places inherits Rectangle {
+    in property <[string]> names;
+    in property <int> current;
+    callback chosen(index: int);
+
+    width: row.preferred-width;
+    height: 28px;
+    border-radius: 9px;
+    background: Theme.field;
+
+    row := HorizontalLayout {
+        padding: 2px;
+        for name[index] in root.names: Rectangle {
+            property <bool> here: index == root.current;
+            width: word.preferred-width + 26px;
+            border-radius: 7px;
+            background: self.here ? Theme.line-strong : Colors.transparent;
+            accessible-role: tab;
+            accessible-label: name;
+            accessible-action-default => { root.chosen(index); }
+
+            word := Text {
+                x: 13px;
+                y: (parent.height - self.height) / 2;
+                text: name;
+                color: parent.here || touch.has-hover ? Theme.fg : Theme.fg-muted;
+                font-size: Theme.fs;
+                font-weight: 600;
+            }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.chosen(index); }
+            }
+        }
+    }
+}
