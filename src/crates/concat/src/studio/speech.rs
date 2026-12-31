@@ -255,11 +255,14 @@ impl Studio {
 
     /// Whether a sheet covers the editor - Export, Settings, the project
     /// sheet, a relink, a question or the Voices shelf's New voice - so
-    /// the editor's keys are not its own. The tool cards are not sheets:
+    /// the editor's keys are not its own. Making a film and a scene of it
+    /// are pages in the timeline's place. The tool cards are not sheets:
     /// the timeline is worked beside them.
     pub fn sheet_open(&self) -> bool {
         self.export.open
             || self.settings.open
+            || self.make.open
+            || self.scene.open
             || self.project_sheet.open
             || self.relink.open
             || self.confirm.is_some()
