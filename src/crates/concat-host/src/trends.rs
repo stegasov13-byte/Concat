@@ -51,9 +51,6 @@ const START: f64 = 0.006;
 /// Apify starts nothing for less.
 const LEAST: f64 = 0.01;
 
-/// How many clips are asked for to choose the week's from.
-const FROM_TRENDING: usize = 100;
-const FROM_SEARCH: usize = 250;
 /// What is looked up: the kinds of clips that can be made with AI. The
 /// world's most watched are mostly sport and people showing themselves.
 const KINDS: [&str; 14] = [
@@ -72,14 +69,47 @@ const KINDS: [&str; 14] = [
     "ki video",
     "kurzfilm",
 ];
-/// Fewer views than this is no trend; a kind has fewer than the world.
-const SEEN: u64 = 300_000;
-const SEEN_OF_KIND: u64 = 100_000;
-/// How many Claude chooses the week's from, how many of them at most were
-/// looked up, and how many one channel may have among them.
-const POOL: usize = 50;
-const LOOKED_UP: usize = 35;
+/// Out of how many days the clips may be: today, two days, a week.
+pub const SPANS: [i64; 3] = [1, 2, 7];
+
+/// Fewer views than this is no trend: for one of the kinds, and for the
+/// whole world, where more are seen. What is out since yesterday had less
+/// time to be.
+fn least_seen(days: i64) -> (u64, u64) {
+    match days {
+        ..=1 => (10_000, 50_000),
+        2 => (25_000, 100_000),
+        _ => (100_000, 300_000),
+    }
+}
+/// How many clips one channel may have among those Claude chooses from.
 const OF_ONE: usize = 2;
+
+/// How much is looked for, for a list of so many trends: fewer of them need
+/// fewer to choose from, and each that is read costs.
+struct Reach {
+    /// Asked for of the kinds, and of the whole world.
+    search: usize,
+    trending: usize,
+    /// How many Claude chooses from, and how many of them at most were
+    /// looked up.
+    pool: usize,
+    looked_up: usize,
+}
+
+impl Reach {
+    fn of(top: usize) -> Reach {
+        let top = top.clamp(TOPS[0], TOPS[3]);
+        let pool = 10 + 2 * top;
+        Reach {
+            search: 50 + 10 * top,
+            trending: 20 + 4 * top,
+            pool,
+            looked_up: pool * 7 / 10,
+        }
+    }
+}
+
 /// How many of a channel's clips are read, the newest.
 pub const MOST_CLIPS: usize = 1000;
 /// How many of them may be asked how often they were sent on: an account
@@ -87,8 +117,8 @@ pub const MOST_CLIPS: usize = 1000;
 const MOST_SENT: usize = 100;
 /// The most channels read in one go.
 pub const MOST_CHANNELS: usize = 20;
-/// How many the list of the week has.
-pub const TOP: usize = 20;
+/// How many the list of the week may have.
+pub const TOPS: [usize; 4] = [5, 10, 15, 20];
 
 /// Why nothing was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,6 +276,12 @@ pub struct Trends {
     pub wish: Wish,
     /// The clips of the week.
     pub top: Vec<Clip>,
+    /// How many of them are wanted.
+    pub wanted: usize,
+    /// Out of how many days the next ones are to be, one of [`SPANS`].
+    pub days: i64,
+    /// Out of how many days these are.
+    pub top_days: i64,
     /// What they have in common.
     pub study: Study,
     /// The day they were found.
@@ -264,6 +300,9 @@ impl Default for Trends {
             channels_study: Study::default(),
             wish: Wish::default(),
             top: Vec::new(),
+            wanted: TOPS[3],
+            days: SPANS[2],
+            top_days: SPANS[2],
             study: Study::default(),
             found: String::new(),
             // What Apify gives away every month.
@@ -334,8 +373,9 @@ impl Trends {
     }
 
     /// The most that looking for the week's clips costs.
-    pub fn find_cost() -> f64 {
-        price(FROM_SEARCH, SEARCH_EACH) + price(FROM_TRENDING, TRENDING_EACH)
+    pub fn find_cost(&self) -> f64 {
+        let reach = Reach::of(self.wanted);
+        price(reach.search, SEARCH_EACH) + price(reach.trending, TRENDING_EACH)
     }
 }
 
@@ -418,9 +458,9 @@ pub fn days_since(text: &str) -> Option<i64> {
     (0..=8000).find(|ago| day(now - ago) == text)
 }
 
-/// The first day of the week that ends today.
-pub fn week_begins() -> String {
-    day(days_now() - 7)
+/// The day so many days before today.
+fn days_ago(days: i64) -> String {
+    day(days_now() - days)
 }
 
 /// A request to Apify. The key is in its head, not in the address.
@@ -770,28 +810,45 @@ fn best(clips: Vec<Clip>, begins: &str, most: usize, beside: Vec<Clip>) -> Vec<C
     chosen
 }
 
-/// Looks for this week's clips to choose from, those of the kinds that can
+/// Looks for clips of the last `days` to choose from, those of the kinds that can
 /// be made with AI before what the whole world watched most, and puts their
-/// covers into `folder`. The clips themselves stay where they are.
-pub fn find(key: &str, folder: &Path, cancel: &AtomicBool) -> Outcome<Vec<Clip>> {
+/// covers into `folder`. As many as a list of `wanted` needs. The clips
+/// themselves stay where they are.
+pub fn find(
+    key: &str,
+    wanted: usize,
+    days: i64,
+    folder: &Path,
+    cancel: &AtomicBool,
+) -> Outcome<Vec<Clip>> {
+    let reach = Reach::of(wanted);
+    let (of_kind, of_world) = least_seen(days);
+    let begins = days_ago(days);
+    // A few older ones do no harm to a week; whoever asks for today wants
+    // none of them.
+    let recent = |mut found: Vec<Clip>| {
+        if days < SPANS[2] {
+            found.retain(|clip| clip.day >= begins);
+        }
+        found
+    };
     let mut out = clips(run(
         key,
         SEARCH,
         &json!({
             "keywords": KINDS,
             "maxResultsPerKeyword": 30,
-            "maxResults": FROM_SEARCH,
-            "maxAgeDays": 7,
-            "minPlays": SEEN_OF_KIND,
+            "maxResults": reach.search,
+            "maxAgeDays": days,
+            "minPlays": of_kind,
             "sortBy": "most_viewed",
         }),
-        price(FROM_SEARCH, SEARCH_EACH),
+        price(reach.search, SEARCH_EACH),
         cancel,
     ));
-    let begins = week_begins();
     out.found = out
         .found
-        .map(|found| best(found, &begins, LOOKED_UP, Vec::new()));
+        .map(|found| best(recent(found), &begins, reach.looked_up, Vec::new()));
     let more = match &out.found {
         Ok(_) => true,
         // The other would only fail as this one did.
@@ -806,21 +863,26 @@ pub fn find(key: &str, folder: &Path, cancel: &AtomicBool) -> Outcome<Vec<Clip>>
             key,
             TRENDING,
             &json!({
-                "postedWithin": "7 days",
+                // It knows no two days; the third is left out below.
+                "postedWithin": match days {
+                    ..=1 => "24 hours",
+                    2 => "3 days",
+                    _ => "7 days",
+                },
                 "sortBy": "plays",
-                "minPlays": SEEN,
-                "maxReels": FROM_TRENDING,
+                "minPlays": of_world,
+                "maxReels": reach.trending,
                 // One thing everybody films would fill the list.
                 "maxReelsPerTopic": 5,
             }),
-            price(FROM_TRENDING, TRENDING_EACH),
+            price(reach.trending, TRENDING_EACH),
             cancel,
         ));
         out.cost += world.cost;
         match world.found {
             Ok(others) => {
                 let kinds = out.found.unwrap_or_default();
-                out.found = Ok(best(others, &begins, POOL, kinds));
+                out.found = Ok(best(recent(others), &begins, reach.pool, kinds));
             }
             Err(error) => log::warn!("trends: the topics brought nothing: {error:?}"),
         }
@@ -839,14 +901,14 @@ pub fn find(key: &str, folder: &Path, cancel: &AtomicBool) -> Outcome<Vec<Clip>>
     out
 }
 
-/// The week's list out of `clips`: those with a number in `fit`, or the
+/// The week's list out of `clips`, `wanted` at most: those with a number in `fit`, or the
 /// first ones when nobody chose; most seen first. The covers of the others
 /// are thrown away.
-pub fn keep(clips: Vec<Clip>, fit: Option<&[usize]>) -> Vec<Clip> {
+pub fn keep(clips: Vec<Clip>, fit: Option<&[usize]>, wanted: usize) -> Vec<Clip> {
     let mut kept = Vec::new();
     for (index, clip) in clips.into_iter().enumerate() {
         let fits = fit.is_none_or(|fit| fit.contains(&(index + 1)));
-        if fits && kept.len() < TOP {
+        if fits && kept.len() < wanted {
             kept.push(clip);
         } else if clip.picture.is_file() {
             let _ = std::fs::remove_file(&clip.picture);
@@ -859,11 +921,10 @@ pub fn keep(clips: Vec<Clip>, fit: Option<&[usize]>) -> Vec<Clip> {
 /// Brings what `link` leads to here, a file of `clip`; an empty path when it
 /// does not come.
 fn fetch(clip: &Clip, link: &str, extension: &str, folder: &Path, cancel: &AtomicBool) -> PathBuf {
-    let name = code(&clip.link);
-    let plain = name
-        .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter));
-    if !plain || cancel.load(Ordering::Relaxed) || !from_instagram(link) {
+    let Some(name) = plain_code(&clip.link) else {
+        return PathBuf::new();
+    };
+    if cancel.load(Ordering::Relaxed) || !from_instagram(link) {
         return PathBuf::new();
     }
     crate::dreamina::download(link, folder, name, extension).unwrap_or_else(|error| {
@@ -872,48 +933,18 @@ fn fetch(clip: &Clip, link: &str, extension: &str, folder: &Path, cancel: &Atomi
     })
 }
 
-/// Pictures out of `video` at `seconds`, in `folder`, named by the second.
-fn stills(video: &Path, seconds: &[f64], folder: &Path) -> Vec<PathBuf> {
-    let name = video.file_stem().unwrap_or_default().to_string_lossy();
-    seconds
-        .iter()
-        .filter_map(|second| {
-            let copy = folder.join(format!("{name} at {second:.1} s.png"));
-            match crate::eyes::still(video, *second, &copy) {
-                Ok(()) => Some(copy),
-                Err(error) => {
-                    log::warn!("trends: {name}: no picture: {error:?}");
-                    None
-                }
-            }
-        })
-        .collect()
+/// Brings the clip itself here, into `folder`; no file is there when it did
+/// not come. Its address holds for a day or two.
+pub(crate) fn fetch_video(clip: &Clip, folder: &Path, cancel: &AtomicBool) -> PathBuf {
+    fetch(clip, &clip.video, "mp4", folder, cancel)
 }
 
-/// The pictures Claude is shown of `clip` when the person makes a film after
-/// it. Only then is the clip itself brought here, into `folder`, where it
-/// takes the place of the last one. Without it there is its cover alone, and
-/// the answer is false.
-pub fn shown(clip: &Clip, folder: &Path, cancel: &AtomicBool) -> (Vec<PathBuf>, bool) {
-    const PICTURES: u32 = 12;
-    if let Ok(before) = std::fs::read_dir(folder) {
-        for old in before.flatten() {
-            let _ = std::fs::remove_file(old.path());
-        }
-    }
-    let video = fetch(clip, &clip.video, "mp4", folder, cancel);
-    if video.is_file() {
-        let length = crate::eyes::clip_seconds(&video);
-        let seconds: Vec<f64> = (0..PICTURES)
-            .map(|at| length * (f64::from(at) + 0.3) / f64::from(PICTURES))
-            .collect();
-        let found = stills(&video, &seconds, folder);
-        if !found.is_empty() {
-            return (found, true);
-        }
-    }
-    let cover = Some(clip.picture.clone()).filter(|cover| cover.is_file());
-    (cover.into_iter().collect(), false)
+/// What Instagram calls the clip at `link`, when that will do as the name of
+/// a file.
+pub(crate) fn plain_code(link: &str) -> Option<&str> {
+    let name = code(link);
+    let plain = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
+    (!name.is_empty() && name.chars().all(plain)).then_some(name)
 }
 
 /// Whether `link` leads to where Instagram keeps its pictures.
@@ -1273,7 +1304,13 @@ mod tests {
         assert!((wish.cost() - 0.4).abs() < 1e-9);
         wish.sent = true;
         assert!((wish.each() - 0.336).abs() < 1e-9);
-        assert!((Trends::find_cost() - 0.2385).abs() < 1e-9);
+        assert!((Trends::default().find_cost() - 0.2385).abs() < 1e-9);
+        // A shorter list costs less than half as much.
+        let few = Trends {
+            wanted: 5,
+            ..Trends::default()
+        };
+        assert!(few.find_cost() < 0.12, "{}", few.find_cost());
     }
 
     #[test]
@@ -1290,7 +1327,7 @@ mod tests {
     #[test]
     fn days_are_counted_back() {
         assert_eq!(days_since(&today()), Some(0));
-        assert_eq!(days_since(&week_begins()), Some(7));
+        assert_eq!(days_since(&days_ago(7)), Some(7));
         assert_eq!(days_since(""), None);
     }
 
@@ -1348,10 +1385,11 @@ mod tests {
         let all = best(world, "2026-12-23", 9, kinds);
         let codes: Vec<&str> = all.iter().map(|clip| code(&clip.link)).collect();
         assert_eq!(codes, ["k", "a", "b", "d"]);
-        let kept = keep(all.clone(), Some(&[1, 4]));
+        let kept = keep(all.clone(), Some(&[1, 4]), 20);
         let codes: Vec<&str> = kept.iter().map(|clip| code(&clip.link)).collect();
         assert_eq!(codes, ["d", "k"]);
-        assert_eq!(keep(all, None).len(), 4);
+        assert_eq!(keep(all.clone(), None, 20).len(), 4);
+        assert_eq!(keep(all, None, 3).len(), 3);
     }
 
     #[test]
@@ -1372,13 +1410,39 @@ mod tests {
             ),
         ]);
         let folder = std::env::temp_dir().join("concat-trends-none");
-        let out = find("k", &folder, &AtomicBool::new(false));
+        let out = find("k", 20, 7, &folder, &AtomicBool::new(false));
         let asked = there.join().expect("asked");
         let top = out.found.expect("clips");
         let owners: Vec<&str> = top.iter().map(|clip| clip.owner.as_str()).collect();
         assert_eq!(owners, ["wer", "du"]);
         assert!(asked[0].contains("deepmine") && asked[0].contains("\"maxAgeDays\":7"));
         assert!(asked[2].contains("\"postedWithin\":\"7 days\""));
+    }
+
+    #[test]
+    fn whoever_asks_for_two_days_gets_nothing_older() {
+        let row = |code: &str, day: String| {
+            json!({ "reelUrl": format!("https://www.instagram.com/reel/{code}/"),
+                    "authorUsername": code, "ownerUsername": code, "postedAt": day,
+                    "plays": 400_000 })
+        };
+        let there = apify(vec![
+            (201, state("SUCCEEDED", 1)),
+            (200, json!([row("neu", today()), row("alt", days_ago(3))])),
+            (201, state("SUCCEEDED", 1)),
+            (
+                200,
+                json!([row("zwei", days_ago(2)), row("drei", days_ago(3))]),
+            ),
+        ]);
+        let folder = std::env::temp_dir().join("concat-trends-none");
+        let out = find("k", 20, 2, &folder, &AtomicBool::new(false));
+        let asked = there.join().expect("asked");
+        let top = out.found.expect("clips");
+        let owners: Vec<&str> = top.iter().map(|clip| clip.owner.as_str()).collect();
+        assert_eq!(owners, ["neu", "zwei"]);
+        assert!(asked[0].contains("\"maxAgeDays\":2") && asked[0].contains("\"minPlays\":25000"));
+        assert!(asked[2].contains("\"postedWithin\":\"3 days\""));
     }
 
     #[test]

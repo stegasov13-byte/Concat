@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::breakdown::{Beat, Joint, Part, Shot};
 use crate::scene::{Kind, Reference};
 use crate::steps::{Card, Step, Use};
 use crate::trends::{Channel, Clip, Study};
@@ -422,16 +423,6 @@ fn shrink(shown: &Shown, copy: &Path) -> Result<(), EyesError> {
     std::fs::write(copy, bytes).map_err(|error| fail(error.to_string()))
 }
 
-/// Writes a small picture of `file` at `second` to `copy`.
-pub(crate) fn still(file: &Path, second: f64, copy: &Path) -> Result<(), EyesError> {
-    let shown = Shown {
-        label: String::new(),
-        file: file.to_owned(),
-        second,
-    };
-    shrink(&shown, copy)
-}
-
 /// Asks `task` about `pictures` and returns the answer, which has the
 /// shape of `schema`.
 fn look(
@@ -624,6 +615,15 @@ fn answer(said: &str, complained: &str) -> Result<Value, EyesError> {
             .rposition(|message| message["type"] == "result");
         result = at.map_or(Value::Null, |at| messages.swap_remove(at));
     }
+    let used = &result["usage"];
+    log::info!(
+        "claude: read {} + {} + {}, wrote {}, in {} ms",
+        used["input_tokens"],
+        used["cache_creation_input_tokens"],
+        used["cache_read_input_tokens"],
+        used["output_tokens"],
+        result["duration_ms"]
+    );
     if result["is_error"] != true && result["structured_output"].is_object() {
         return Ok(result["structured_output"].take());
     }
@@ -921,6 +921,7 @@ fn listed(clips: &[Clip]) -> (String, Vec<Shown>) {
 pub fn choose(
     clips: &[Clip],
     most: usize,
+    days: i64,
     language: &str,
     cancel: &AtomicBool,
 ) -> Result<Vec<usize>, EyesError> {
@@ -930,7 +931,7 @@ pub fn choose(
     }
     let (list, shown) = listed(clips);
     let task = format!(
-        "These are Instagram clips that did well this week. The person makes short vertical \
+        "These are Instagram clips that did well {}. The person makes short vertical \
          films with AI video tools, with a story and dialogue, and looks for clips to take an \
          idea from. Choose those that could be made with AI from nothing and have an idea, a \
          story or a hook to build on.\n\
@@ -944,7 +945,8 @@ pub fn choose(
          - clips: the numbers of those you take, the best first, no more than {most}. Fewer is \
          fine: take none that does not belong. You have seen only covers and descriptions; when \
          they do not tell what a clip is, leave it out.\n\n\
-         CLIPS:\n<<<\n{list}>>>"
+         CLIPS:\n<<<\n{list}>>>",
+        lately(days)
     );
     let schema = object(json!({
         "clips": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
@@ -956,9 +958,23 @@ pub fn choose(
     Ok(numbers)
 }
 
-/// Looks at the clips the week watched most, says why each does well, on it,
-/// and returns what they have in common.
-pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<Study, EyesError> {
+/// The last `days`, as Claude is told of them.
+fn lately(days: i64) -> String {
+    match days {
+        ..=1 => "in the last 24 hours".to_owned(),
+        7 => "this week".to_owned(),
+        _ => format!("in the last {days} days"),
+    }
+}
+
+/// Looks at the clips watched most in the last `days`, says why each does
+/// well, on it, and returns what they have in common.
+pub fn study(
+    clips: &mut [Clip],
+    days: i64,
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Study, EyesError> {
     #[derive(Deserialize)]
     struct Why {
         number: usize,
@@ -974,8 +990,9 @@ pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<
         clips: Vec<Why>,
     }
     let (list, shown) = listed(clips);
+    let when = lately(days);
     let task = format!(
-        "These are Instagram clips that did well this week and could be made with AI. The person \
+        "These are Instagram clips that did well {when} and could be made with AI. The person \
          makes short vertical films with AI, with a story and dialogue, and wants to know why these do well \
          and what of it to use. You have their numbers, their descriptions and their covers; you have \
          not seen or heard the clips, so call a guess a guess.\n\
@@ -985,7 +1002,7 @@ pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<
          of who made it or because of an event, say so. kind: what sort of clip it is, in one or \
          two words, such as cartoon, commercial, skit. title: what holds the viewer, as a headline \
          of no more than seven words.\n\
-         - summary: what this week is about, in two or three sentences.\n\
+         - summary: what these clips are about, taken together, in two or three sentences.\n\
          - works: three to six things several of them have in common, each with the numbers of \
          the clips it is seen in.\n\
          - ideas: three to five ideas for the person's own films with these means, each in one \
@@ -1017,6 +1034,247 @@ pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<
         works: studied.works,
         ideas: studied.ideas,
     })
+}
+
+/// What Claude says of a shot, by its number.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ToldShot {
+    pub number: usize,
+    /// There is a new shot, rather than something that only looked like one.
+    pub real: bool,
+    pub name: String,
+    pub what: String,
+}
+
+/// A cut that comparing colours did not find.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MissedCut {
+    pub second: f64,
+    pub name: String,
+    pub what: String,
+}
+
+/// Something seen at a second of the clip.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Moment {
+    pub second: f64,
+    pub what: String,
+}
+
+/// What Claude saw in a part of a clip.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Watched {
+    pub shots: Vec<ToldShot>,
+    pub missed: Vec<MissedCut>,
+    pub moments: Vec<Moment>,
+}
+
+/// What Claude says of a phrase or a silence, by its number.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ToldBeat {
+    pub number: usize,
+    pub who: String,
+    pub how: String,
+    pub why: String,
+    pub matters: bool,
+}
+
+/// What a clip comes to.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Concluded {
+    pub hold: String,
+    pub beats: Vec<ToldBeat>,
+    pub take: Vec<String>,
+    pub change: Vec<String>,
+}
+
+/// The phrases and silences of a clip as Claude is told them, those that
+/// touch the seconds from `from` to `to`.
+fn beats_told(beats: &[Beat], from: f64, to: f64) -> String {
+    let round = |number: f64, by: f64| (number * by).round() / by;
+    beats
+        .iter()
+        .enumerate()
+        .filter(|(_, beat)| beat.end > from && beat.start < to)
+        .map(|(index, beat)| {
+            let mut told = json!({
+                "number": index + 1,
+                "start": round(beat.start, 100.0),
+                "end": round(beat.end, 100.0),
+                "seconds": round(beat.end - beat.start, 100.0),
+                "decibels_from_usual_speech": round(beat.louder, 1.0),
+            });
+            if beat.pause() {
+                told["silence"] = json!(true);
+            } else {
+                told["words"] = json!(beat.text);
+                told["letters_a_second"] = json!(round(beat.pace, 1.0));
+                told["pitch_hz"] = json!(beat.pitch.map(|pitch| pitch.round()));
+                told["rises_semitones"] = json!(beat.rises.map(|rises| round(rises, 1.0)));
+            }
+            format!("{told}\n")
+        })
+        .collect()
+}
+
+/// Has Claude look at `part` of the clip `video`: every frame of it on
+/// sheets, and its shots large.
+pub(crate) fn watch(
+    video: &Path,
+    shots: &[Shot],
+    part: &Part,
+    beats: &[Beat],
+    rate: f64,
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Watched, EyesError> {
+    let mut shown: Vec<Shown> = part
+        .sheets
+        .iter()
+        .map(|sheet| Shown {
+            label: format!(
+                "SHEET from {:.2} s to {:.2} s: {} frames, {} to a row",
+                sheet.first, sheet.last, sheet.frames, sheet.columns
+            ),
+            file: sheet.file.clone(),
+            second: 0.0,
+        })
+        .collect();
+    shown.extend(part.large.iter().map(|(shot, second)| Shown {
+        label: format!("LARGE, shot {}, {second:.2} s", shot + 1),
+        file: video.to_owned(),
+        second: *second,
+    }));
+    let list: String = part
+        .shots
+        .iter()
+        .map(|at| {
+            let shot = &shots[*at];
+            let begins = match shot.joint {
+                Joint::First => "the first",
+                Joint::Cut => "a hard cut",
+                Joint::Soft => "a slow change",
+            };
+            format!(
+                "{}: from {:.2} s to {:.2} s, begins with {begins}\n",
+                at + 1,
+                shot.start,
+                shot.end
+            )
+        })
+        .collect();
+    let from = part.sheets.first().map_or(0.0, |sheet| sheet.first);
+    let to = part.sheets.last().map_or(0.0, |sheet| sheet.last);
+    let task = format!(
+        "Take this part of a short clip apart, from {from:.2} s to {to:.2} s, as a film editor \
+         and a director of actors would. You are shown EVERY frame of it: each SHEET is one second, its \
+         frames in order from left to right, then row by row, {rate:.0} to a second. Follow \
+         movement, gestures, looks and the camera from frame to frame there. The LARGE pictures \
+         are for faces and details.\n\
+         The shots were found by comparing colours, which mistakes a flash, a fast movement or \
+         a caption for a new shot.\n\
+         - shots: for every number in SHOTS: real, whether a new shot does begin there (true for \
+         the first); name, what it shows in two to four words, with the size of the shot; what, \
+         what happens in it, how the camera moves, and how it begins (hard cut, dissolve, whip, \
+         match cut and so on), in one or two sentences.\n\
+         - missed: a cut to another picture inside one of those shots that is not in the list, \
+         for instance under a flash or a glitch: its second to a hundredth, counted from the \
+         frames of the sheet, and name and what of the shot that begins there. What the shot \
+         before it shows is then said without it. Usually there is none.\n\
+         - moments: what matters second by second, at most two a second, with the second to a \
+         tenth: a look, a face that changes, a hand, an object that appears, a caption with \
+         its words, whose mouth moves. During each phrase and each silence in SPEECH say whose \
+         mouth moves, what the face does, and what the one who listens does.\n\n\
+         SHOTS:\n<<<\n{list}>>>\n\nSPEECH, written down by a program:\n<<<\n{}>>>",
+        beats_told(beats, from, to)
+    );
+    let text = || json!({ "type": "string" });
+    let schema = object(json!({
+        "shots": { "type": "array", "items": object(json!({
+            "number": { "type": "integer", "minimum": 1 },
+            "real": { "type": "boolean" },
+            "name": text(),
+            "what": text(),
+        })) },
+        "missed": { "type": "array", "items": object(json!({
+            "second": { "type": "number" },
+            "name": text(),
+            "what": text(),
+        })) },
+        "moments": { "type": "array", "items": object(json!({
+            "second": { "type": "number" },
+            "what": text(),
+        })) },
+    }));
+    read(look(Work::Look, &task, &shown, &schema, language, cancel)?)
+}
+
+/// Has Claude say what a clip of `seconds` lives on, by what it saw of it
+/// and by what was measured.
+pub(crate) fn conclude(
+    shots: &[Shot],
+    moments: &[Moment],
+    beats: &[Beat],
+    seconds: f64,
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Concluded, EyesError> {
+    let mut list = String::new();
+    for (index, shot) in shots.iter().enumerate() {
+        let told = json!({
+            "shot": index + 1,
+            "start": (shot.start * 100.0).round() / 100.0,
+            "end": (shot.end * 100.0).round() / 100.0,
+            "begins": shot.joint,
+            "name": shot.name,
+            "what": shot.what,
+        });
+        list.push_str(&format!("{told}\n"));
+    }
+    let seen: String = moments
+        .iter()
+        .map(|moment| format!("{:.1} s: {}\n", moment.second, moment.what))
+        .collect();
+    let task = format!(
+        "A person makes short vertical films with AI, with a story and dialogue, and wants to make one \
+         with the means of this clip of {seconds:.1} s. You looked at every frame of it before; \
+         SHOTS and SEEN are your own notes. SPEECH was written down and measured by a program: \
+         loudness against the clip's usual speech, letters a second, the pitch of the voice and \
+         how far it rises to the end of the phrase. You did not hear it. Say of the tone only \
+         what the measures, the words and the faces bear out, and where they do not, say that it \
+         is a guess. Music under the voice spoils the pitch.\n\
+         - hold: what the clip lives on, in two or three sentences: what the viewer wants to \
+         know, from which second, and where the answer comes. When it lives on dialogue, a turn, \
+         a joke, a movement or the picture alone, say so.\n\
+         - beats: for EVERY number in SPEECH. who: who speaks, in one or two words, the same \
+         words for the same person all through, by whose mouth moves and by the pitch; empty \
+         for a silence; when it is a song or a narrator, say that. how: for a phrase, the tone, \
+         the pace, the loudness, the word it leans on, in a few words; for a silence, what is \
+         seen meanwhile. why: what it does to the viewer and what attention is drawn to, in one \
+         short sentence. matters: for a silence, whether it is there for a reason; true for a \
+         phrase. When SPEECH is empty the list is empty.\n\
+         - take: three to six means to use in the person's own film, each in a few words with \
+         its second: the hook, the rhythm of the cuts, a silence, a line said quietly, how it \
+         ends.\n\
+         - change: two to four things that have to be the person's own: characters, place, \
+         words, the turn. The clip is not to be copied.\n\n\
+         SHOTS:\n<<<\n{list}>>>\n\nSEEN:\n<<<\n{seen}>>>\n\nSPEECH:\n<<<\n{}>>>",
+        beats_told(beats, 0.0, f64::INFINITY)
+    );
+    let text = || json!({ "type": "string" });
+    let schema = object(json!({
+        "hold": text(),
+        "beats": { "type": "array", "items": object(json!({
+            "number": { "type": "integer", "minimum": 1 },
+            "who": text(),
+            "how": text(),
+            "why": text(),
+            "matters": { "type": "boolean" },
+        })) },
+        "take": { "type": "array", "items": text() },
+        "change": { "type": "array", "items": text() },
+    }));
+    read(look(Work::Write, &task, &[], &schema, language, cancel)?)
 }
 
 /// Reads what the strongest clips of `channels` say of themselves, and
