@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::scene::{Kind, Reference};
 use crate::steps::{Card, Step, Use};
-use crate::trends::{Clip, Study};
+use crate::trends::{Channel, Clip, Study};
 
 /// The most pictures one question holds.
 pub const MOST_PICTURES: usize = 60;
@@ -882,21 +882,8 @@ pub fn chat(
     )?)
 }
 
-/// Looks at the clips the week watched most, says why each does well, on it,
-/// and returns what they have in common.
-pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<Study, EyesError> {
-    #[derive(Deserialize)]
-    struct Why {
-        number: usize,
-        why: String,
-    }
-    #[derive(Deserialize)]
-    struct Studied {
-        summary: String,
-        works: Vec<String>,
-        ideas: Vec<String>,
-        clips: Vec<Why>,
-    }
+/// `clips` as Claude is shown them: a line for each, and their covers.
+fn listed(clips: &[Clip]) -> (String, Vec<Shown>) {
     let mut list = String::new();
     let mut shown = Vec::new();
     for (index, clip) in clips.iter().enumerate() {
@@ -926,15 +913,78 @@ pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<
         }
     }
     shown.truncate(MOST_PICTURES);
+    (list, shown)
+}
+
+/// The numbers of those among `clips` that somebody could make with AI, the
+/// best for the person's own films first.
+pub fn choose(
+    clips: &[Clip],
+    most: usize,
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<usize>, EyesError> {
+    #[derive(Deserialize)]
+    struct Chosen {
+        clips: Vec<usize>,
+    }
+    let (list, shown) = listed(clips);
     let task = format!(
-        "These are the Instagram clips watched most in the whole world this week. The person \
-         makes short vertical films with a story and dialogue and wants to know why these do well \
+        "These are Instagram clips that did well this week. The person makes short vertical \
+         films with AI video tools, with a story and dialogue, and looks for clips to take an \
+         idea from. Choose those that could be made with AI from nothing and have an idea, a \
+         story or a hook to build on.\n\
+         - Take: cartoons and animation of any kind, clips made with AI, acted scenes, skits and \
+         dialogues, short films, commercials with an idea or a little story, fantasy, animals or \
+         things that behave like people.\n\
+         - Leave out: sports footage, news, concerts, interviews and podcasts, scenes out of \
+         cinema films, series and known shows, games being played, make-up, nails, hair, cooking \
+         and other tutorials, a person just talking about themselves or dancing, product shots \
+         without an idea.\n\
+         - clips: the numbers of those you take, the best first, no more than {most}. Fewer is \
+         fine: take none that does not belong. You have seen only covers and descriptions; when \
+         they do not tell what a clip is, leave it out.\n\n\
+         CLIPS:\n<<<\n{list}>>>"
+    );
+    let schema = object(json!({
+        "clips": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    }));
+    let chosen: Chosen = read(look(Work::Look, &task, &shown, &schema, language, cancel)?)?;
+    let mut numbers = chosen.clips;
+    numbers.retain(|number| (1..=clips.len()).contains(number));
+    numbers.truncate(most);
+    Ok(numbers)
+}
+
+/// Looks at the clips the week watched most, says why each does well, on it,
+/// and returns what they have in common.
+pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<Study, EyesError> {
+    #[derive(Deserialize)]
+    struct Why {
+        number: usize,
+        why: String,
+        kind: String,
+        title: String,
+    }
+    #[derive(Deserialize)]
+    struct Studied {
+        summary: String,
+        works: Vec<String>,
+        ideas: Vec<String>,
+        clips: Vec<Why>,
+    }
+    let (list, shown) = listed(clips);
+    let task = format!(
+        "These are Instagram clips that did well this week and could be made with AI. The person \
+         makes short vertical films with AI, with a story and dialogue, and wants to know why these do well \
          and what of it to use. You have their numbers, their descriptions and their covers; you have \
          not seen or heard the clips, so call a guess a guess.\n\
          - clips: for every clip, by its number, why it does well, in one or two sentences: what \
          holds the viewer in the first second, what it is about, what makes people comment or \
          send it on. Compare likes and comments with the views. When it does well only because \
-         of who made it or because of an event, say so.\n\
+         of who made it or because of an event, say so. kind: what sort of clip it is, in one or \
+         two words, such as cartoon, commercial, skit. title: what holds the viewer, as a headline \
+         of no more than seven words.\n\
          - summary: what this week is about, in two or three sentences.\n\
          - works: three to six things several of them have in common, each with the numbers of \
          the clips it is seen in.\n\
@@ -950,12 +1000,16 @@ pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<
         "clips": { "type": "array", "items": object(json!({
             "number": { "type": "integer", "minimum": 1 },
             "why": text(),
+            "kind": text(),
+            "title": text(),
         })) },
     }));
     let studied: Studied = read(look(Work::Look, &task, &shown, &schema, language, cancel)?)?;
-    for Why { number, why } in studied.clips {
-        if let Some(clip) = number.checked_sub(1).and_then(|at| clips.get_mut(at)) {
-            clip.why = why;
+    for told in studied.clips {
+        if let Some(clip) = told.number.checked_sub(1).and_then(|at| clips.get_mut(at)) {
+            clip.why = told.why;
+            clip.kind = told.kind;
+            clip.title = told.title;
         }
     }
     Ok(Study {
@@ -963,6 +1017,63 @@ pub fn study(clips: &mut [Clip], language: &str, cancel: &AtomicBool) -> Result<
         works: studied.works,
         ideas: studied.ideas,
     })
+}
+
+/// Reads what the strongest clips of `channels` say of themselves, and
+/// returns what they have in common.
+pub fn channels(
+    channels: &[Channel],
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Study, EyesError> {
+    /// More would not be read with care.
+    const MOST: usize = 120;
+    let of_each = (MOST / channels.len().max(1)).max(1);
+    let mut list = String::new();
+    for channel in channels {
+        for clip in channel.clips.iter().take(of_each) {
+            let caption: String = clip.caption.chars().take(400).collect();
+            list.push_str(
+                &json!({
+                    "channel": channel.name,
+                    "followers": channel.followers,
+                    "published": clip.day,
+                    "views": clip.views,
+                    "times_the_usual_views": channel
+                        .stronger(clip)
+                        .map(|times| (times * 10.0).round() / 10.0),
+                    "likes": clip.likes,
+                    "comments": clip.comments,
+                    "sent_on": clip.shares,
+                    "seconds": clip.seconds,
+                    "description": caption,
+                })
+                .to_string(),
+            );
+            list.push('\n');
+        }
+    }
+    let task = format!(
+        "These are the strongest Instagram clips of {} channel(s). The person makes short vertical \
+         films with AI, with a story and dialogue, and wants to know what works there and what of \
+         it to use. You have numbers and descriptions only; you have not seen or heard the clips, \
+         so call a guess a guess. What counts is how far a clip rose above the usual views of its \
+         own channel, not how big the channel is.\n\
+         - summary: what these channels live on, in one or two sentences.\n\
+         - works: two to five things the strongest have in common, each in one short sentence, with \
+         the channels it is seen on.\n\
+         - ideas: two to five things to use in the person's own films, each in one short sentence. \
+         Do not copy a clip.\n\n\
+         CLIPS:\n<<<\n{list}>>>",
+        channels.len()
+    );
+    let text = || json!({ "type": "string" });
+    let schema = object(json!({
+        "summary": text(),
+        "works": { "type": "array", "items": text() },
+        "ideas": { "type": "array", "items": text() },
+    }));
+    read(look(Work::Look, &task, &[], &schema, language, cancel)?)
 }
 
 /// How a caption style is written, for Claude.

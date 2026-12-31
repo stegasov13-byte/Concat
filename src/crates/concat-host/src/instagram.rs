@@ -91,7 +91,9 @@ pub fn profile(days: u32, cancel: &AtomicBool) -> Result<Profile, EyesError> {
          \"media_type\", \"media_caption\", \"media_views\", \"media_like_count\", \
          \"media_comments_count\", \"media_shares\", \"media_saved\", \
          \"media_reel_avg_watch_time\", \"media_reel_skip_rate\", \"media_permalink\", \
-         \"media_url\"]. If it answers \"pending\", call it again the same way. Return every row of a \
+         \"media_url\"]. If it answers \"pending\", call it again the same way. If it refuses because \
+         the plan includes fewer days, call it again for as many days as it names, such as \
+         \"last_30dT\". Return every row of a \
          video or reel, the newest first: `day` is the date of timestamp, `watched` is \
          media_reel_avg_watch_time divided by 1000, `skipped` is media_reel_skip_rate as a \
          percentage from 0 to 100, `file` is media_url copied exactly. Copy numbers exactly; a \
