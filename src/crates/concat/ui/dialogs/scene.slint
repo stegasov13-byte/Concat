@@ -145,9 +145,8 @@ export component SceneSegments inherits HorizontalLayout {
     }
 }
 
-// The card a generated clip is made and checked from. It floats, because
-// the clip it checks is on the timeline beside it: a press on a finding
-// takes the playhead there.
+// Where a generated clip is made and checked. A press on a finding takes the
+// playhead there, in the player.
 export component SceneDialog inherits Modal {
     in property <SceneData> data;
 

@@ -5,6 +5,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal } from "../primitives/modal.slint";
+import { BackPill } from "../primitives/nav.slint";
 import { PaneScroll } from "../workspace/pane.slint";
 import { SceneRow, SceneSegments, SceneSelect, Words } from "scene.slint";
 import {
@@ -1008,6 +1009,7 @@ component Viewer inherits Rectangle {
         spacing: 8px;
         HorizontalLayout {
             spacing: 6px;
+            BackPill { clicked => { root.press(MakeAct.look-close, 0); } }
             Text {
                 horizontal-stretch: 1;
                 text: root.data.look-name;
@@ -1027,12 +1029,6 @@ component Viewer inherits Rectangle {
                 square: true;
                 label: I18n.t("make.larger");
                 clicked => { root.zoom = Math.min(6, root.zoom * 1.5); }
-            }
-            Button {
-                glyph: Glyph.close;
-                square: true;
-                label: I18n.t("common.close");
-                clicked => { root.press(MakeAct.look-close, 0); }
             }
         }
         frame := Flickable {
@@ -1095,6 +1091,7 @@ component Library inherits Rectangle {
         spacing: 8px;
         HorizontalLayout {
             spacing: 6px;
+            BackPill { clicked => { root.press(MakeAct.shelf-close, 0); } }
             Text {
                 horizontal-stretch: 1;
                 text: I18n.t("make.library");
@@ -1102,12 +1099,6 @@ component Library inherits Rectangle {
                 font-size: Theme.fs;
                 font-weight: 700;
                 vertical-alignment: center;
-            }
-            Button {
-                glyph: Glyph.close;
-                square: true;
-                label: I18n.t("common.close");
-                clicked => { root.press(MakeAct.shelf-close, 0); }
             }
         }
         HorizontalLayout {

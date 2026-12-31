@@ -5,6 +5,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Progress } from "../primitives/modal.slint";
+import { SheetHead } from "../primitives/nav.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
@@ -660,6 +661,7 @@ export component ExportDialog inherits Rectangle {
     callback seek(seconds: float);
 
     callback closed();
+    callback home();
     callback name-edited(name: string);
     callback browse();
     callback rate-changed(index: int);
@@ -710,76 +712,13 @@ export component ExportDialog inherits Rectangle {
             padding-right: root.inset-right;
 
             // ── the header ───────────────────────────────────────────────
-            Rectangle {
-                height: 52px;
-
-                Rectangle {
-                    x: 0;
-                    y: parent.height - 1px;
-                    width: parent.width;
-                    height: 1px;
-                    background: Theme.line;
-                }
-
-                // The close on the trailing edge and the title centred
-                // against the whole strip. Nothing on the leading edge:
-                // that corner is the window's traffic lights on a Mac, and
-                // the format is in the Summary anyway.
-                HorizontalLayout {
-                    padding-left: Theme.pad;
-                    padding-right: 12px;
-                    spacing: 8px;
-
-                    Rectangle { horizontal-stretch: 1; }
-
-                    // Gone, not disabled, while a job is running: there is
-                    // no safe answer to pressing it, so it should not be
-                    // there to press. It points down, the way the sheet
-                    // leaves.
-                    if !root.running: VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 32px;
-                            height: 32px;
-                            border-radius: Theme.r-sm;
-                            background: shut.has-hover ? Theme.field : Colors.transparent;
-
-                            Icon {
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                glyph: Glyph.close;
-                                size: 14px;
-                                tint: shut.has-hover ? Theme.fg : Theme.fg-muted;
-                            }
-
-                            shut := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.closed(); }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    x: (parent.width - self.preferred-width) / 2;
-                    y: 0;
-                    width: self.preferred-width;
-                    height: parent.height;
-                    spacing: 8px;
-
-                    VerticalLayout {
-                        alignment: center;
-                        Icon { glyph: Glyph.export; size: 16px; tint: Theme.accent; }
-                    }
-
-                    Text {
-                        text: I18n.t("common.export");
-                        color: Theme.fg;
-                        font-size: Theme.fs-lg;
-                        font-weight: Theme.weight-title;
-                        vertical-alignment: center;
-                    }
-                }
+            // Gone while a job is running: there is no safe answer to
+            // leaving it.
+            SheetHead {
+                title: I18n.t("common.export");
+                leavable: !root.running;
+                home => { root.home(); }
+                back => { root.closed(); }
             }
 
             // ── the groups ───────────────────────────────────────────────

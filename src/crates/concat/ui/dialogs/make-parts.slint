@@ -103,6 +103,8 @@ export enum MakeAct {
     channel-read,
     channel-table,
     channel-remove,
+    channel-show,
+    channel-study,
     keep-trends-key,
     change-trends-key,
 }
@@ -156,6 +158,8 @@ export enum MakePick {
     set,
     shelf-kind,
     channel-shares,
+    channel-most,
+    channel-days,
 }
 
 /// One thing said in the chat of the step looked at.
@@ -248,12 +252,28 @@ export struct MakeTrendRow {
     /// Why it does well; empty until Claude has said it.
     why: string,
     shown: image,
+    /// What the card on the launch screen says: whose it is, how long ago
+    /// it was published and on which day, what kind of clip it is, what
+    /// holds the viewer in a few words, and its numbers, short.
+    owner: string,
+    since: string,
+    kind: string,
+    title: string,
+    views: string,
+    likes: string,
+    comments: string,
 }
 
-/// A channel that was read.
-export struct MakeChannelRow {
-    name: string,
-    standing: string,
+/// One of the strongest clips of the channels.
+export struct MakeFoundRow {
+    channel: string,
+    day: string,
+    title: string,
+    views: string,
+    likes: string,
+    comments: string,
+    /// How many times its channel's usual views.
+    stronger: string,
 }
 
 export struct MakeData {
@@ -397,7 +417,22 @@ export struct MakeData {
     trends-works: string,
     trends-ideas: string,
     channel: string,
-    channels: [MakeChannelRow],
+    /// Those to be read, and what is wanted of each.
+    channel-names: [string],
+    channel-mosts: [string],
+    channel-most: int,
+    channel-periods: [string],
+    channel-period: int,
+    /// The most reading them costs, in words.
+    gather-price: string,
+    /// What was read: how many clips, out of how many, the first of them.
+    channels-title: string,
+    channels-from: string,
+    channels-note: string,
+    channel-clips: [MakeFoundRow],
+    channels-summary: string,
+    channels-works: string,
+    channels-ideas: string,
     channel-shares: [string],
     channel-share: int,
 }
