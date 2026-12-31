@@ -56,7 +56,7 @@ use cards::Confirm;
 pub use ear::Ear;
 use ear::Hearing;
 use out::Out;
-use radar::{Brought, Radar, Reading};
+use radar::{Radar, Reading};
 use shelf::{Looked, Shown};
 use show::Lists;
 
@@ -137,7 +137,15 @@ pub enum MakeMsg {
 
     /// Apify is through: what was counted as spent for it, and what it
     /// brought.
-    TrendsRead(f64, Brought),
+    TrendsRead(
+        f64,
+        concat_host::trends::Outcome<Vec<concat_host::trends::Clip>>,
+    ),
+    /// Which channel is being read, what all of them brought, and what
+    /// Claude makes of it.
+    ChannelNow(String),
+    ChannelsRead(f64, concat_host::trends::Gathered),
+    ChannelsStudied(Result<concat_host::trends::Study, EyesError>),
     /// The clip a film is made after was fetched: what to ask Claude, unless
     /// it was stopped, and the pictures out of it.
     TrendsShown(Option<String>, Vec<PathBuf>),
@@ -737,6 +745,9 @@ impl MakePane {
             MakeMsg::TrendsRead(reserved, brought) => self.trends_read(reserved, brought, studio),
             MakeMsg::TrendsShown(ask, pictures) => self.trends_shown(ask, pictures),
             MakeMsg::TrendsStudied(found) => self.trends_studied(found, studio),
+            MakeMsg::ChannelNow(name) => self.channel_now(name),
+            MakeMsg::ChannelsRead(reserved, out) => self.channels_read(reserved, out, studio),
+            MakeMsg::ChannelsStudied(found) => self.channels_studied(found, studio),
         }
     }
 
@@ -891,6 +902,8 @@ impl MakePane {
             | MakeAct::ChannelRead
             | MakeAct::ChannelTable
             | MakeAct::ChannelRemove
+            | MakeAct::ChannelShow
+            | MakeAct::ChannelStudy
             | MakeAct::KeepTrendsKey
             | MakeAct::ChangeTrendsKey => self.press_radar(act, at, studio),
 
@@ -1053,7 +1066,7 @@ impl MakePane {
                     shown.kind = index;
                 }
             }
-            MakePick::ChannelShares => {
+            MakePick::ChannelShares | MakePick::ChannelMost | MakePick::ChannelDays => {
                 self.radar_chose(pick, at, studio);
             }
             MakePick::ModelWrite

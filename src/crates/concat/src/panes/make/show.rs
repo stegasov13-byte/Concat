@@ -4,11 +4,11 @@
 //! What the window shows of the Create card.
 
 use super::cards::{Progress, Remedy, progress};
-use super::radar::{dollars, grouped};
+use super::radar::{DAYS, MOSTS, called, dollars, grouped, strongest};
 use super::*;
 use crate::studio::sync;
 use crate::ui::{
-    MakeAccountRow, MakeCardRow, MakeChangeRow, MakeChannelRow, MakeJobRow, MakePictureRow,
+    MakeAccountRow, MakeCardRow, MakeChangeRow, MakeFoundRow, MakeJobRow, MakePictureRow,
     MakeReelRow, MakeSaidRow, MakeShelfRow, MakeTrendRow,
 };
 use concat_host::dreamina::{image_free, image_ratios, image_sizes};
@@ -35,8 +35,11 @@ pub(super) struct Lists {
     shelf: Rc<VecModel<MakeShelfRow>>,
     reels: Rc<VecModel<MakeReelRow>>,
     trends: Rc<VecModel<MakeTrendRow>>,
-    channels: Rc<VecModel<MakeChannelRow>>,
+    channels: Rc<VecModel<MakeFoundRow>>,
     shares: Rc<VecModel<SharedString>>,
+    channel_names: Rc<VecModel<SharedString>>,
+    mosts: Rc<VecModel<SharedString>>,
+    periods: Rc<VecModel<SharedString>>,
 
     ratios: Rc<VecModel<SharedString>>,
     networks: Rc<VecModel<SharedString>>,
@@ -71,6 +74,59 @@ fn put_names(
     names: impl IntoIterator<Item = String>,
 ) -> ModelRc<SharedString> {
     put(list, names.into_iter().map(SharedString::from).collect())
+}
+
+/// `lines` as points under one another.
+fn points(lines: &[String]) -> SharedString {
+    let lines: Vec<String> = lines.iter().map(|line| format!("•\u{a0}{line}")).collect();
+    lines.join("\n").into()
+}
+
+/// `number` with one place after the point, as the language writes it.
+fn tenth(number: f64) -> String {
+    let text = format!("{number:.1}");
+    let text = text.strip_suffix(".0").unwrap_or(&text);
+    text.replace('.', &t("format.point"))
+}
+
+/// A number short enough for a card.
+fn short(number: Option<u64>) -> String {
+    match number {
+        None => "–".to_owned(),
+        Some(number @ 0..10_000) => grouped(number),
+        Some(number @ 10_000..999_500) => {
+            tf("format.thousands", &[&(number as f64 / 1000.0).round()])
+        }
+        Some(number) => tf("format.millions", &[&tenth(number as f64 / 1_000_000.0)]),
+    }
+}
+
+/// How many times its usual views a clip has.
+fn times(stronger: f64) -> String {
+    if stronger < 10.0 {
+        format!("×{}", tenth(stronger))
+    } else {
+        format!("×{stronger:.0}")
+    }
+}
+
+/// "2026-12-28" as "28.12."; as it is when it is no day.
+fn short_day(day: &str) -> String {
+    match (day.get(5..7), day.get(8..10)) {
+        (Some(month), Some(day)) => format!("{day}.{month}."),
+        _ => day.to_owned(),
+    }
+}
+
+/// How long ago `day` was, and which day it was.
+fn since(day: &str) -> String {
+    let ago = match concat_host::trends::days_since(day) {
+        None => return short_day(day),
+        Some(0) => t("format.today"),
+        Some(1) => t("format.yesterday"),
+        Some(days) => tf("format.daysAgo", &[&days]),
+    };
+    format!("{ago} · {}", short_day(day))
 }
 
 /// A step's name.
@@ -521,7 +577,8 @@ impl MakePane {
         data.trends_limit = radar.limit.as_str().into();
         data.trends_spent = dollars(kept.spent()).into();
         data.trends_most = dollars(kept.limit).into();
-        if !radar.open {
+        // The launch screen shows them too.
+        if !radar.open && self.project.is_some() {
             return;
         }
         data.trends_doing = match &radar.reading {
@@ -537,13 +594,9 @@ impl MakePane {
         if !kept.found.is_empty() {
             data.trends_found = tf("trends.found", &[&kept.found]).into();
         }
-        let list = |lines: &[String]| {
-            let lines: Vec<String> = lines.iter().map(|line| format!("•\u{a0}{line}")).collect();
-            SharedString::from(lines.join("\n"))
-        };
         data.trends_summary = kept.study.summary.as_str().into();
-        data.trends_works = list(&kept.study.works);
-        data.trends_ideas = list(&kept.study.ideas);
+        data.trends_works = points(&kept.study.works);
+        data.trends_ideas = points(&kept.study.ideas);
         let number = |number: Option<u64>| number.map_or_else(|| "–".to_owned(), grouped);
         data.trends = put(
             &self.lists.trends,
@@ -564,6 +617,17 @@ impl MakePane {
                     .into(),
                     caption: clip.caption.replace('\n', " ").into(),
                     why: clip.why.as_str().into(),
+                    owner: clip.owner.as_str().into(),
+                    since: since(&clip.day).into(),
+                    kind: clip.kind.as_str().into(),
+                    title: match clip.title.trim() {
+                        "" => called(clip),
+                        title => title,
+                    }
+                    .into(),
+                    views: short(clip.views).into(),
+                    likes: short(clip.likes).into(),
+                    comments: short(clip.comments).into(),
                     shown: if clip.picture.as_os_str().is_empty() {
                         slint::Image::default()
                     } else {
@@ -573,33 +637,83 @@ impl MakePane {
                 .collect(),
         );
         data.channel = radar.channel.as_str().into();
-        data.channels = put(
+        self.channels_data(data);
+    }
+
+    /// The channels, and the strongest of their clips.
+    fn channels_data(&self, data: &mut MakeData) {
+        /// So many are on the page; the table has them all.
+        const SHOWN: usize = 10;
+        let kept = &self.radar.kept;
+        let wish = &kept.wish;
+        data.channel_names = put_names(&self.lists.channel_names, wish.names.iter().cloned());
+        data.channel_shares = put_names(
+            &self.lists.shares,
+            [t("trends.withoutShares"), t("trends.withShares")],
+        );
+        data.channel_share = i32::from(wish.sent);
+        data.channel_mosts = put_names(
+            &self.lists.mosts,
+            MOSTS.map(|most| match most {
+                0 => t("trends.all"),
+                most => tf("trends.top", &[&most]),
+            }),
+        );
+        let place = MOSTS.iter().position(|most| *most == wish.most);
+        data.channel_most = place.unwrap_or(0) as i32;
+        data.channel_periods = put_names(
+            &self.lists.periods,
+            [t("trends.months"), t("trends.year"), t("trends.allTime")],
+        );
+        let place = DAYS.iter().position(|days| *days == wish.days);
+        data.channel_period = place.unwrap_or(DAYS.len() - 1) as i32;
+        if !wish.names.is_empty() {
+            let cost = dollars(wish.cost());
+            data.gather_price = tf("trends.gatherCost", &[&cost, &wish.names.len()]).into();
+        }
+
+        let found = strongest(&kept.channels);
+        if found.is_empty() {
+            return;
+        }
+        let looked: usize = kept
+            .channels
+            .iter()
+            .map(|channel| channel.looked.max(channel.clips.len()))
+            .sum();
+        data.channels_title = tf("trends.gathered", &[&found.len()]).into();
+        data.channels_from = tf(
+            "trends.gatheredFrom",
+            &[
+                &kept.channels.len(),
+                &grouped(looked as u64),
+                &kept.channels[0].read,
+            ],
+        )
+        .into();
+        let shown = found.len().min(SHOWN);
+        data.channels_note = tf("trends.firstOnly", &[&shown, &found.len()]).into();
+        let number = |number: Option<u64>| number.map_or_else(|| "–".to_owned(), grouped);
+        data.channel_clips = put(
             &self.lists.channels,
-            kept.channels
-                .iter()
-                .map(|channel| MakeChannelRow {
-                    name: channel.name.as_str().into(),
-                    standing: if radar.reads(&channel.name) {
-                        t("trends.beingRead")
-                    } else {
-                        tf(
-                            "trends.standing",
-                            &[
-                                &channel.clips.len(),
-                                &number(channel.followers),
-                                &channel.read,
-                            ],
-                        )
-                    }
-                    .into(),
+            found
+                .into_iter()
+                .take(SHOWN)
+                .map(|(channel, clip)| MakeFoundRow {
+                    channel: format!("@{}", channel.name).into(),
+                    day: short_day(&clip.day).into(),
+                    title: called(clip).into(),
+                    views: number(clip.views).into(),
+                    likes: number(clip.likes).into(),
+                    comments: number(clip.comments).into(),
+                    stronger: channel.stronger(clip).map(times).unwrap_or_default().into(),
                 })
                 .collect(),
         );
-        data.channel_shares = put_names(
-            &self.lists.shares,
-            [t("trends.withShares"), t("trends.withoutShares")],
-        );
-        data.channel_share = i32::from(!kept.shares);
+        let study = &kept.channels_study;
+        data.channels_summary = study.summary.as_str().into();
+        data.channels_works = points(&study.works);
+        data.channels_ideas = points(&study.ideas);
     }
 
     /// The last step's own.
@@ -710,7 +824,7 @@ impl MakePane {
         if settings {
             self.settings_data(&mut data);
         }
-        if settings || self.radar.open {
+        if settings || self.radar.open || self.project.is_none() {
             self.radar_data(&mut data);
         }
         if !self.open {

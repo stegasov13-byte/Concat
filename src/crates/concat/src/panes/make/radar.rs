@@ -1,34 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! Trends and channels: the clips the world watched most this week, with
-//! what Claude makes of them, and all a channel has out, as a table for
-//! Excel.
+//! Trends and channels: the week's clips that can be made with AI, with what
+//! Claude makes of them, and the strongest clips of the channels the person
+//! names, as one table for Excel.
 //!
 //! Each reading costs money at Apify, so it is only ever the person's own
 //! press that begins one, and what it may cost stands beside it.
 
 use super::*;
 use concat_host::excel::{Cell, Sheet, workbook};
-use concat_host::trends::{self, Channel, Clip, Outcome, Study, TrendError, Trends};
+use concat_host::trends::{self, Channel, Clip, Gathered, Outcome, Study, TrendError, Trends};
 
 /// What is being read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Reading {
     Week,
-    /// Claude looks at the clips of the week.
+    /// Claude looks at the clips of the week, or at those of the channels.
     Study,
+    /// The channels, this one of them now.
     Channel(String),
     /// The one clip a film is made after is fetched.
     Clip,
 }
 
-/// What a reading brought.
-#[derive(Clone, Debug)]
-pub(crate) enum Brought {
-    Week(Outcome<Vec<Clip>>),
-    Channel(Outcome<Channel>),
-}
+/// How many of a channel's strongest clips can be asked for, and out of how
+/// many days; zero is all.
+pub(super) const MOSTS: [usize; 4] = [5, 10, 20, 0];
+pub(super) const DAYS: [i64; 3] = [90, 365, 0];
 
 /// The page's state.
 #[derive(Default)]
@@ -49,7 +48,7 @@ pub(super) struct Radar {
 
 /// Dollars, as a person writes them.
 pub(super) fn dollars(sum: f64) -> String {
-    format!("{sum:.2}")
+    format!("{sum:.2}").replace('.', &t("format.point"))
 }
 
 /// What went wrong at Apify, in words; nothing when the person stopped it.
@@ -59,6 +58,7 @@ fn trend_trouble(error: &TrendError) -> Option<String> {
         TrendError::NoMoney => Some(t("trends.noMoney")),
         TrendError::Nothing(said) if said.is_empty() => Some(t("trends.nothing")),
         TrendError::Nothing(said) => Some(format!("{} {said}", t("trends.nothing"))),
+        TrendError::NoneFit => Some(t("trends.noneFit")),
         TrendError::Failed(why) => Some(tf("trends.failed", &[why])),
         TrendError::Cancelled => None,
     }
@@ -100,11 +100,6 @@ impl Radar {
             }
         }
     }
-
-    /// Whether `name` is what is being read.
-    pub(super) fn reads(&self, name: &str) -> bool {
-        matches!(&self.reading, Some((Reading::Channel(held), _)) if held == name)
-    }
 }
 
 impl MakePane {
@@ -130,35 +125,33 @@ impl MakePane {
             MakeAct::TrendsTable => {
                 let kept = &self.radar.kept;
                 let sheets = [
-                    clips_sheet(&t("trends.week"), &kept.top, true),
+                    clips_sheet(&t("trends.weekly"), &kept.top),
                     study_sheet(&kept.study),
                 ];
-                save_book(&t("trends.week"), &sheets, studio);
+                save_book(&t("trends.weekly"), &sheets, studio);
             }
             MakeAct::ChannelAdd => {
-                let Some(name) = trends::channel_name(&self.radar.channel) else {
-                    studio.notify(&t("trends.badName"), true);
-                    return;
-                };
-                if self.read_channel(name, studio) {
-                    self.radar.channel.clear();
-                }
+                self.add_channels(studio);
             }
             MakeAct::ChannelRead => {
-                let channel = self.radar.kept.channels.get(at);
-                if let Some(name) = channel.map(|channel| channel.name.clone()) {
-                    self.read_channel(name, studio);
+                let added = self.add_channels(studio);
+                if added {
+                    self.gather(studio);
                 }
             }
-            MakeAct::ChannelTable => {
-                if let Some(channel) = self.radar.kept.channels.get(at) {
-                    save_channel(channel, studio);
+            MakeAct::ChannelTable => save_channels(&self.radar.kept, studio),
+            MakeAct::ChannelStudy => self.study_channels(studio),
+            MakeAct::ChannelShow => {
+                if let Some((_, clip)) = strongest(&self.radar.kept.channels).get(at)
+                    && let Err(error) = crate::platform::open_link(&clip.link)
+                {
+                    studio.notify(&error, true);
                 }
             }
             MakeAct::ChannelRemove => {
-                let channels = &mut self.radar.kept.channels;
-                if at < channels.len() {
-                    channels.remove(at);
+                let names = &mut self.radar.kept.wish.names;
+                if at < names.len() {
+                    names.remove(at);
                     self.radar.save(studio);
                 }
             }
@@ -195,10 +188,39 @@ impl MakePane {
     }
 
     pub(super) fn radar_chose(&mut self, pick: MakePick, at: usize, studio: &mut Studio) {
-        if pick == MakePick::ChannelShares {
-            self.radar.kept.shares = at == 0;
-            self.radar.save(studio);
+        let wish = &mut self.radar.kept.wish;
+        match pick {
+            MakePick::ChannelShares => wish.sent = at == 1,
+            MakePick::ChannelMost => wish.most = MOSTS.get(at).copied().unwrap_or(0),
+            MakePick::ChannelDays => wish.days = DAYS.get(at).copied().unwrap_or(0),
+            _ => return,
         }
+        self.radar.save(studio);
+    }
+
+    /// Puts what is typed on the list of channels; false when it is no
+    /// channel's name.
+    fn add_channels(&mut self, studio: &mut Studio) -> bool {
+        if self.radar.channel.trim().is_empty() {
+            return true;
+        }
+        let Some(typed) = trends::channel_names(&self.radar.channel) else {
+            studio.notify(&t("trends.badName"), true);
+            return false;
+        };
+        let names = &mut self.radar.kept.wish.names;
+        for name in typed {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        let whole = names.len() <= trends::MOST_CHANNELS;
+        names.truncate(trends::MOST_CHANNELS);
+        self.radar.channel.clear();
+        if !whole {
+            studio.notify(&tf("trends.tooMany", &[&trends::MOST_CHANNELS]), true);
+        }
+        self.radar.save(studio) && whole
     }
 
     /// The key and leave to spend `cost`, which is counted from here on; or
@@ -232,10 +254,38 @@ impl MakePane {
         };
         let cancel: Arc<AtomicBool> = Arc::default();
         self.radar.reading = Some((Reading::Week, Arc::clone(&cancel)));
+        // A place of their own, or a clip found again would lose its cover with
+        // the last list.
+        let begun = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
         let folder = self.radar.folder.join("covers");
+        let folder = folder.join(begun.as_millis().to_string());
+        let language = language();
         if !start(move || {
-            let out = trends::find(&key, &folder, &cancel);
-            tell(MakeMsg::TrendsRead(cost, Brought::Week(out)));
+            let mut out = trends::find(&key, &folder, &cancel);
+            out.found = out.found.and_then(|clips| {
+                match eyes::choose(&clips, trends::TOP, &language, &cancel) {
+                    Ok(fit) => {
+                        log::info!("make: {} of {} trends fit", fit.len(), clips.len());
+                        let kept = trends::keep(clips, Some(&fit));
+                        if kept.is_empty() {
+                            Err(TrendError::NoneFit)
+                        } else {
+                            Ok(kept)
+                        }
+                    }
+                    Err(EyesError::Cancelled) => {
+                        trends::keep(clips, Some(&[]));
+                        Err(TrendError::Cancelled)
+                    }
+                    Err(error) => {
+                        log::warn!("make: nobody chose among the trends: {error:?}");
+                        Ok(trends::keep(clips, None))
+                    }
+                }
+            });
+            tell(MakeMsg::TrendsRead(cost, out));
         }) {
             self.over(cost, 0.0, studio);
         }
@@ -280,24 +330,97 @@ impl MakePane {
         }
     }
 
-    /// Reads all clips of a channel, for its table; false when that does not
-    /// begin.
-    fn read_channel(&mut self, name: String, studio: &mut Studio) -> bool {
-        let cost = self.radar.kept.channel_cost();
+    /// Reads the channels on the list and keeps the strongest clips of each.
+    fn gather(&mut self, studio: &mut Studio) {
+        let wish = self.radar.kept.wish.clone();
+        let Some(first) = wish.names.first().cloned() else {
+            return;
+        };
+        let cost = wish.cost();
         let Some(key) = self.may_spend(cost, studio) else {
-            return false;
+            return;
         };
         let cancel: Arc<AtomicBool> = Arc::default();
-        self.radar.reading = Some((Reading::Channel(name.clone()), Arc::clone(&cancel)));
-        let shares = self.radar.kept.shares;
-        let begun = start(move || {
-            let out = trends::channel(&key, &name, shares, cost, &cancel);
-            tell(MakeMsg::TrendsRead(cost, Brought::Channel(out)));
-        });
-        if !begun {
+        self.radar.reading = Some((Reading::Channel(first), Arc::clone(&cancel)));
+        if !start(move || {
+            let now = |name: &str| tell(MakeMsg::ChannelNow(name.to_owned()));
+            let out = trends::gather(&key, &wish, &cancel, &now);
+            tell(MakeMsg::ChannelsRead(cost, out));
+        }) {
             self.over(cost, 0.0, studio);
         }
-        begun
+    }
+
+    /// The reading has come to the channel `name`.
+    pub(super) fn channel_now(&mut self, name: String) {
+        if let Some((reading @ Reading::Channel(_), _)) = &mut self.radar.reading {
+            *reading = Reading::Channel(name);
+        }
+    }
+
+    pub(super) fn channels_read(&mut self, reserved: f64, out: Gathered, studio: &mut Studio) {
+        let any = !out.channels.is_empty();
+        if any {
+            self.radar.kept.channels = out.channels;
+            self.radar.kept.channels_study = Study::default();
+        }
+        self.over(reserved, out.cost, studio);
+        let mut said = Vec::new();
+        for (name, error) in &out.failed {
+            if *error == TrendError::BadKey {
+                self.radar.has_key = false;
+            }
+            if let Some(why) = trend_trouble(error) {
+                said.push(tf("trends.notRead", &[name, &why]));
+            }
+        }
+        for name in &out.cut {
+            said.push(tf("trends.cut", &[name, &trends::MOST_CLIPS]));
+        }
+        if !said.is_empty() {
+            studio.notify(&said.join("\n"), true);
+        }
+        if any {
+            self.study_channels(studio);
+        }
+    }
+
+    /// Has Claude say what the strongest clips of the channels have in
+    /// common. It costs nothing at Apify.
+    fn study_channels(&mut self, studio: &mut Studio) {
+        if self.radar.reading.is_some() || self.radar.kept.channels.is_empty() {
+            return;
+        }
+        let cancel: Arc<AtomicBool> = Arc::default();
+        self.radar.reading = Some((Reading::Study, Arc::clone(&cancel)));
+        let channels = self.radar.kept.channels.clone();
+        let language = language();
+        if !start(move || {
+            let found = eyes::channels(&channels, &language, &cancel);
+            tell(MakeMsg::ChannelsStudied(found));
+        }) {
+            self.radar.reading = None;
+            studio.notify(&t("trends.notStudied"), true);
+        }
+    }
+
+    pub(super) fn channels_studied(
+        &mut self,
+        found: Result<Study, EyesError>,
+        studio: &mut Studio,
+    ) {
+        self.radar.reading = None;
+        match found {
+            Ok(study) => {
+                self.radar.kept.channels_study = study;
+                self.radar.save(studio);
+            }
+            Err(error) => {
+                if let Some(said) = eyes_trouble(&error) {
+                    studio.notify(&said, true);
+                }
+            }
+        }
     }
 
     fn over(&mut self, reserved: f64, cost: f64, studio: &mut Studio) {
@@ -306,26 +429,17 @@ impl MakePane {
         self.radar.save(studio);
     }
 
-    pub(super) fn trends_read(&mut self, reserved: f64, brought: Brought, studio: &mut Studio) {
-        let week = matches!(brought, Brought::Week(_));
-        let (cost, trouble) = match brought {
-            Brought::Week(out) => (out.cost, out.found.map(|clips| self.week(clips)).err()),
-            Brought::Channel(out) => {
-                let trouble = match out.found {
-                    Ok(channel) => {
-                        self.keep_channel(channel, out.whole, studio);
-                        None
-                    }
-                    Err(error) => Some(error),
-                };
-                (out.cost, trouble)
-            }
-        };
-        self.over(reserved, cost, studio);
+    pub(super) fn trends_read(
+        &mut self,
+        reserved: f64,
+        out: Outcome<Vec<Clip>>,
+        studio: &mut Studio,
+    ) {
+        let trouble = out.found.map(|clips| self.week(clips)).err();
+        self.over(reserved, out.cost, studio);
         match trouble {
             // The clips by themselves are half of it.
-            None if week => self.study(studio),
-            None => {}
+            None => self.study(studio),
             Some(error) => {
                 if error == TrendError::BadKey {
                     self.radar.has_key = false;
@@ -351,27 +465,10 @@ impl MakePane {
             {
                 log::warn!("make: {}: {error}", clip.picture.display());
             }
-        }
-    }
-
-    /// Keeps what was read of a channel, and writes its table.
-    fn keep_channel(&mut self, channel: Channel, whole: bool, studio: &mut Studio) {
-        save_channel(&channel, studio);
-        let name = channel.name.clone();
-        let count = channel.clips.len();
-        let sent = channel
-            .clips
-            .iter()
-            .filter(|clip| clip.shares.is_some())
-            .count();
-        let channels = &mut self.radar.kept.channels;
-        channels.retain(|held| held.name != name);
-        channels.insert(0, channel);
-        let said = tf("trends.channelRead", &[&name, &count, &sent]);
-        if whole {
-            studio.notify(&said, false);
-        } else {
-            studio.notify(&format!("{said} {}", t("trends.notWhole")), true);
+            // Goes only once it is empty.
+            if let Some(folder) = clip.picture.parent().filter(|folder| **folder != covers) {
+                let _ = std::fs::remove_dir(folder);
+            }
         }
     }
 
@@ -439,6 +536,26 @@ fn repeat_ask(clip: &Clip, seen: bool) -> String {
     )
 }
 
+/// The clips of all `channels`, those seen most first.
+pub(super) fn strongest(channels: &[Channel]) -> Vec<(&Channel, &Clip)> {
+    let mut all: Vec<(&Channel, &Clip)> = channels
+        .iter()
+        .flat_map(|channel| channel.clips.iter().map(move |clip| (channel, clip)))
+        .collect();
+    all.sort_by_key(|(_, clip)| std::cmp::Reverse(clip.views));
+    all
+}
+
+/// What a clip is called: the first line of its description, for Instagram
+/// has no titles.
+pub(super) fn called(clip: &Clip) -> &str {
+    clip.caption
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .unwrap_or_else(|| clip.caption.trim())
+}
+
 /// `number` with its thousands apart.
 pub(super) fn grouped(number: u64) -> String {
     let digits = number.to_string();
@@ -459,10 +576,13 @@ fn answered(clip: &Clip) -> Option<f64> {
     Some(did as f64 / views as f64 * 100.0)
 }
 
-fn clips_sheet(name: &str, clips: &[Clip], owners: bool) -> Sheet {
+fn clips_sheet(name: &str, clips: &[Clip]) -> Sheet {
     let count = |number: Option<u64>| number.map_or(Cell::Empty, Cell::Count);
-    let mut columns = vec![
+    let columns = vec![
+        // The place in the list, from the clip seen most.
+        (t("trends.colPlace"), 7),
         (t("make.colDay"), 12),
+        (t("trends.channel"), 24),
         (t("make.colCaption"), 60),
         (t("make.colViews"), 14),
         (t("make.colLikes"), 12),
@@ -471,22 +591,16 @@ fn clips_sheet(name: &str, clips: &[Clip], owners: bool) -> Sheet {
         (t("trends.colAnswered"), 14),
         (t("trends.colSeconds"), 12),
         (t("make.colLink"), 44),
+        (t("trends.colWhy"), 70),
     ];
-    // The place in the list, from the clip seen most.
-    columns.insert(0, (t("trends.colPlace"), 7));
-    if owners {
-        columns.insert(2, (t("trends.channel"), 24));
-        columns.push((t("trends.colWhy"), 70));
-    } else {
-        columns.push((t("trends.colFollowers"), 16));
-    }
     let rows = clips
         .iter()
         .enumerate()
         .map(|(at, clip)| {
-            let mut row = vec![
+            vec![
                 Cell::Count(at as u64 + 1),
                 Cell::Day(clip.day.clone()),
+                Cell::Text(clip.owner.clone()),
                 Cell::Text(clip.caption.replace(['\r', '\n'], " ")),
                 count(clip.views),
                 count(clip.likes),
@@ -495,14 +609,8 @@ fn clips_sheet(name: &str, clips: &[Clip], owners: bool) -> Sheet {
                 answered(clip).map_or(Cell::Empty, Cell::Number),
                 Cell::Number(clip.seconds),
                 Cell::Link(clip.link.clone()),
-            ];
-            if owners {
-                row.insert(2, Cell::Text(clip.owner.clone()));
-                row.push(Cell::Text(clip.why.clone()));
-            } else {
-                row.push(count(clip.followers));
-            }
-            row
+                Cell::Text(clip.why.clone()),
+            ]
         })
         .collect();
     Sheet {
@@ -512,7 +620,53 @@ fn clips_sheet(name: &str, clips: &[Clip], owners: bool) -> Sheet {
     }
 }
 
-/// What Claude said of the week.
+/// The strongest clips of all `channels` in one list.
+fn channels_sheet(channels: &[Channel]) -> Sheet {
+    let count = |number: Option<u64>| number.map_or(Cell::Empty, Cell::Count);
+    let columns = vec![
+        (t("trends.colPlace"), 7),
+        (t("trends.channel"), 24),
+        (t("make.colDay"), 12),
+        (t("make.colCaption"), 60),
+        (t("make.colViews"), 14),
+        (t("trends.colStronger"), 20),
+        (t("make.colLikes"), 12),
+        (t("make.colComments"), 15),
+        (t("make.colShares"), 12),
+        (t("trends.colAnswered"), 14),
+        (t("trends.colSeconds"), 12),
+        (t("trends.colFollowers"), 16),
+        (t("make.colLink"), 44),
+    ];
+    let rows = strongest(channels)
+        .iter()
+        .enumerate()
+        .map(|(at, (channel, clip))| {
+            vec![
+                Cell::Count(at as u64 + 1),
+                Cell::Text(channel.name.clone()),
+                Cell::Day(clip.day.clone()),
+                Cell::Text(clip.caption.replace(['\r', '\n'], " ")),
+                count(clip.views),
+                channel.stronger(clip).map_or(Cell::Empty, Cell::Number),
+                count(clip.likes),
+                count(clip.comments),
+                count(clip.shares),
+                answered(clip).map_or(Cell::Empty, Cell::Number),
+                Cell::Number(clip.seconds),
+                count(channel.followers),
+                Cell::Link(clip.link.clone()),
+            ]
+        })
+        .collect();
+    Sheet {
+        name: t("trends.strongest"),
+        columns,
+        rows,
+    }
+}
+
+/// What Claude said of them.
 fn study_sheet(study: &Study) -> Sheet {
     let row = |what: String, said: &String| vec![Cell::Text(what), Cell::Text(said.clone())];
     let mut rows = vec![row(t("trends.summary"), &study.summary)];
@@ -526,33 +680,21 @@ fn study_sheet(study: &Study) -> Sheet {
 }
 
 /// The channels in a line each.
-fn overview(channels: &[&Channel]) -> Sheet {
+fn overview(channels: &[Channel]) -> Sheet {
     let rows = channels
         .iter()
         .map(|channel| {
-            let views: Vec<u64> = channel.clips.iter().filter_map(|clip| clip.views).collect();
-            let sum: u64 = views.iter().sum();
-            let shares: Vec<u64> = channel
-                .clips
-                .iter()
-                .filter_map(|clip| clip.shares)
-                .collect();
-            let per = |sum: u64, of: usize| match of {
-                0 => Cell::Empty,
-                of => Cell::Count(sum / of as u64),
-            };
+            let best = channel.clips.iter().filter_map(|clip| clip.views).max();
             vec![
                 Cell::Text(channel.name.clone()),
                 Cell::Day(channel.read.clone()),
                 channel.followers.map_or(Cell::Empty, Cell::Count),
-                Cell::Count(channel.clips.len() as u64),
-                Cell::Count(sum),
-                per(sum, views.len()),
-                views
-                    .iter()
-                    .max()
-                    .map_or(Cell::Empty, |most| Cell::Count(*most)),
-                per(shares.iter().sum(), shares.len()),
+                Cell::Count(channel.looked.max(channel.clips.len()) as u64),
+                match channel.average {
+                    0 => Cell::Empty,
+                    average => Cell::Count(average),
+                },
+                best.map_or(Cell::Empty, Cell::Count),
             ]
         })
         .collect();
@@ -563,21 +705,24 @@ fn overview(channels: &[&Channel]) -> Sheet {
             (t("trends.colRead"), 14),
             (t("trends.colFollowers"), 16),
             (t("trends.colClips"), 12),
-            (t("make.colViews"), 16),
             (t("trends.colAverage"), 22),
             (t("trends.colBest"), 20),
-            (t("trends.colShares"), 22),
         ],
         rows,
     }
 }
 
-fn save_channel(channel: &Channel, studio: &mut Studio) {
-    let sheets = [
-        clips_sheet(&channel.name, &channel.clips, false),
-        overview(&[channel]),
-    ];
-    save_book(&channel.name, &sheets, studio);
+/// The one book of all channels.
+fn save_channels(kept: &Trends, studio: &mut Studio) {
+    let mut sheets = vec![channels_sheet(&kept.channels), overview(&kept.channels)];
+    if !kept.channels_study.summary.is_empty() {
+        sheets.push(study_sheet(&kept.channels_study));
+    }
+    let name = match kept.channels.as_slice() {
+        [channel] => channel.name.clone(),
+        _ => t("trends.strongest"),
+    };
+    save_book(&name, &sheets, studio);
 }
 
 /// Writes `sheets` to the desktop as a file of their own, and shows it.
@@ -614,18 +759,24 @@ mod tests {
             likes: Some(10),
             ..Clip::default()
         };
-        for owners in [false, true] {
-            let sheet = clips_sheet("a", std::slice::from_ref(&clip), owners);
-            assert_eq!(sheet.columns.len(), sheet.rows[0].len());
-        }
         assert_eq!(answered(&clip), Some(5.0));
-        let channel = Channel {
+        let week = clips_sheet("a", std::slice::from_ref(&clip));
+        let channels = [Channel {
             clips: vec![clip],
             ..Channel::default()
-        };
+        }];
         let study = study_sheet(&Study::default());
-        for sheet in [overview(&[&channel]), study] {
+        for sheet in [week, channels_sheet(&channels), overview(&channels), study] {
             assert_eq!(sheet.columns.len(), sheet.rows[0].len());
         }
+    }
+
+    #[test]
+    fn a_clip_is_called_by_its_first_words() {
+        let clip = Clip {
+            caption: "\n#fyp\n Der Schlüssel \nmehr".to_owned(),
+            ..Clip::default()
+        };
+        assert_eq!(called(&clip), "Der Schlüssel");
     }
 }

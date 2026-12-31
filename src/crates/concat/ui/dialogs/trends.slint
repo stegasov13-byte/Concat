@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-// Trends and channels, over the launch screen: the clips the world watched
-// most this week with what Claude makes of them, and all a channel has out,
-// as a table for Excel.
+// Trends and channels: the week's clips that can be made with AI, with what
+// Claude makes of them, and all an account has out, as a table for Excel. On
+// a wide launch screen they are its larger half, `TrendsPanel`; on a narrow
+// one a page over it, `TrendsPage`.
 
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
-import { Glyph } from "../icons.slint";
+import { Glyph, Icon } from "../icons.slint";
 import { Button, Field } from "../primitives/modal.slint";
 import { ThinScrollbar } from "../primitives/scrollbar.slint";
-import { SceneRow, SceneSelect, Words } from "scene.slint";
+import { Tip } from "../primitives/tooltip.slint";
+import { SceneRow, SceneSegments, SceneSelect, Words } from "scene.slint";
 import {
-    MakeAct, MakeData, MakeField, MakePick, MakeTrendRow, Moving, Row
+    MakeAct, MakeData, MakeField, MakeFoundRow, MakePick, MakeTrendRow, Moving, Row
 } from "make-parts.slint";
 
 component Heading inherits Text {
@@ -113,6 +115,597 @@ component Said inherits VerticalLayout {
     Words { text: root.said; color: Theme.fg; }
 }
 
+// What Claude makes of some clips: in short, what works, what to do with it.
+component StudyBox inherits Rectangle {
+    in property <string> summary;
+    in property <string> works;
+    in property <string> ideas;
+    in property <string> hint;
+
+    background: Theme.field;
+    border-radius: 8px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+        Said { title: I18n.t("trends.summary"); said: root.summary; }
+        if root.works != "": Said { title: I18n.t("trends.works"); said: root.works; }
+        if root.ideas != "": Said { title: I18n.t("trends.ideas"); said: root.ideas; }
+        if root.hint != "": Words { text: root.hint; font-size: Theme.fs-sm; }
+    }
+}
+
+// A cell of the table of clips.
+component Cell inherits Text {
+    color: Theme.fg;
+    font-size: Theme.fs;
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+}
+
+// A line of that table, its head among them.
+component FoundRow inherits SceneRow {
+    in property <string> place;
+    in property <MakeFoundRow> reel;
+    in property <bool> head;
+    callback clicked();
+    property <color> tint: root.head ? Theme.fg-muted : Theme.fg;
+    /// There is no room for everything on a narrow page.
+    property <bool> wide: root.width >= 720px;
+
+    height: 34px;
+    background: open.has-hover ? Theme.field : Colors.transparent;
+    border-radius: 6px;
+    open := TouchArea {
+        enabled: !root.head;
+        mouse-cursor: root.head ? MouseCursor.default : MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Cell { width: 22px; text: root.place; color: Theme.fg-muted; }
+        Cell { width: 124px; text: root.reel.channel; color: root.tint; }
+        Cell { width: 48px; text: root.reel.day; color: root.tint; }
+        Cell {
+            horizontal-stretch: 1;
+            preferred-width: 80px;
+            text: root.reel.title;
+            color: root.tint;
+            font-weight: root.head ? 400 : 600;
+        }
+        Cell {
+            width: 84px;
+            text: root.reel.views;
+            color: root.tint;
+            font-weight: root.head ? 400 : 600;
+        }
+        if root.wide: Cell { width: 64px; text: root.reel.likes; color: root.tint; }
+        if root.wide: Cell { width: 92px; text: root.reel.comments; color: root.tint; }
+        Cell {
+            width: 122px;
+            text: root.reel.stronger;
+            color: root.head ? Theme.fg-muted : Theme.accent;
+            font-weight: root.head ? 400 : 700;
+        }
+    }
+}
+
+// The accounts: one after the other is put on the list, and the strongest
+// clips of them all become one table, with what Claude makes of it.
+component Accounts inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <bool> idle;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+
+    spacing: 12px;
+    VerticalLayout {
+        spacing: 4px;
+        Heading { text: I18n.t("trends.account"); }
+        Words { text: I18n.t("trends.accountHint"); font-size: Theme.fs-sm; }
+    }
+
+    names := Rectangle {
+        property <length> gap: 9px;
+        property <length> box: 38px;
+        property <int> count: root.data.channel-names.length;
+        property <int> cols: self.width >= 520px ? 2 : 1;
+        property <length> box-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+        height: Math.ceil((self.count + 1) / self.cols) * (self.box + self.gap) - self.gap;
+
+        for name[index] in root.data.channel-names: Rectangle {
+            x: Math.mod(index, names.cols) * (names.box-w + names.gap);
+            y: Math.floor(index / names.cols) * (names.box + names.gap);
+            width: names.box-w;
+            height: names.box;
+            border-radius: 9px;
+            background: Theme.field;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                Cell {
+                    horizontal-stretch: 1;
+                    text: "@" + name;
+                    font-weight: 600;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        glyph: Glyph.close;
+                        square: true;
+                        ghost: true;
+                        label: I18n.t("make.remove");
+                        enabled: root.idle;
+                        clicked => { root.press(MakeAct.channel-remove, index); }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            x: Math.mod(names.count, names.cols) * (names.box-w + names.gap);
+            y: Math.floor(names.count / names.cols) * (names.box + names.gap);
+            width: names.box-w;
+            height: names.box;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: Theme.line;
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 5px;
+                spacing: 6px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Field {
+                        value: root.data.channel;
+                        placeholder: "@name";
+                        edited(text) => { root.edited(MakeField.channel, text); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        glyph: Glyph.plus;
+                        label: I18n.t("trends.addChannel");
+                        enabled: root.data.channel != "";
+                        clicked => { root.press(MakeAct.channel-add, 0); }
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Cell { text: I18n.t("trends.ofEach"); color: Theme.fg-muted; }
+        SceneSegments {
+            width: 300px;
+            options: root.data.channel-mosts;
+            value: root.data.channel-most;
+            chosen(index) => { root.chose(MakePick.channel-most, index); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Cell { text: I18n.t("trends.period"); color: Theme.fg-muted; }
+        SceneSegments {
+            width: 300px;
+            options: root.data.channel-periods;
+            value: root.data.channel-period;
+            chosen(index) => { root.chose(MakePick.channel-days, index); }
+        }
+    }
+    SceneSelect {
+        options: root.data.channel-shares;
+        value: root.data.channel-share;
+        chosen(index) => { root.chose(MakePick.channel-shares, index); }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Cell {
+            horizontal-stretch: 1;
+            text: root.data.gather-price;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+        }
+        Button {
+            primary: true;
+            large: true;
+            label: I18n.t("trends.gather");
+            enabled: root.idle && root.data.has-trends-key
+                && (root.data.channel-names.length > 0 || root.data.channel != "");
+            clicked => { root.press(MakeAct.channel-read, 0); }
+        }
+    }
+
+    if root.data.channel-clips.length > 0: Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+    if root.data.channel-clips.length > 0: HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Heading { text: root.data.channels-title; }
+            Words { text: root.data.channels-from; font-size: Theme.fs-sm; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                primary: true;
+                label: I18n.t("trends.excel");
+                clicked => { root.press(MakeAct.channel-table, 0); }
+            }
+        }
+    }
+    if root.data.channel-clips.length > 0 && root.data.channels-summary == "" && root.idle: Row {
+        Button {
+            glyph: Glyph.sparkle;
+            label: I18n.t("trends.studyNow");
+            clicked => { root.press(MakeAct.channel-study, 0); }
+        }
+    }
+    if root.data.channel-clips.length > 0 && root.data.channels-summary != "": StudyBox {
+        summary: root.data.channels-summary;
+        works: root.data.channels-works;
+        ideas: root.data.channels-ideas;
+    }
+    if root.data.channel-clips.length > 0: VerticalLayout {
+        FoundRow {
+            first: true;
+            head: true;
+            place: I18n.t("trends.colPlace");
+            reel: {
+                channel: I18n.t("trends.channel"),
+                day: I18n.t("make.colDay"),
+                title: I18n.t("trends.colClip"),
+                views: I18n.t("make.colViews"),
+                likes: I18n.t("make.colLikes"),
+                comments: I18n.t("make.colComments"),
+                stronger: I18n.t("trends.colStronger"),
+            };
+        }
+        for found[index] in root.data.channel-clips: FoundRow {
+            place: index + 1;
+            reel: found;
+            clicked => { root.press(MakeAct.channel-show, index); }
+        }
+    }
+    if root.data.channel-clips.length > 0: Words {
+        text: root.data.channels-note;
+        font-size: Theme.fs-sm;
+    }
+}
+
+// What is missing or under way, over whichever half is looked at.
+component Standing inherits VerticalLayout {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    spacing: 10px;
+
+    if !root.data.has-trends-key: Words {
+        text: I18n.t("trends.noKey");
+        color: Theme.warn;
+    }
+    if !root.data.has-trends-key: Row {
+        Button {
+            primary: true;
+            label: I18n.t("trends.enterKey");
+            clicked => { root.press(MakeAct.open-accounts, 0); }
+        }
+    }
+    if root.data.trends-doing != "": HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 6px;
+            Words { text: root.data.trends-doing; color: Theme.fg; }
+            Moving { }
+        }
+        Button {
+            glyph: Glyph.stop;
+            label: I18n.t("trends.stop");
+            clicked => { root.press(MakeAct.trends-stop, 0); }
+        }
+    }
+}
+
+// A number with the mark that says of what.
+component Count inherits HorizontalLayout {
+    in property <Glyph> glyph;
+    in property <string> number;
+    spacing: 4px;
+    VerticalLayout {
+        alignment: center;
+        Icon { glyph: root.glyph; size: 12px; tint: Theme.fg-muted; }
+    }
+    Text {
+        text: root.number;
+        color: Theme.fg;
+        font-size: Theme.fs-sm;
+        vertical-alignment: center;
+    }
+}
+
+// A clip as a card: its cover, when it was published, what holds the viewer,
+// its numbers, and what can be done with it.
+component TrendCard inherits Rectangle {
+    in property <MakeTrendRow> reel;
+    in property <int> at;
+    in property <bool> idle;
+    callback press(act: MakeAct, row: int);
+
+    VerticalLayout {
+        spacing: 5px;
+        poster := Rectangle {
+            height: self.width * 1.05;
+            border-radius: 11px;
+            clip: true;
+            background: Theme.field;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.reel.shown;
+                image-fit: cover;
+            }
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                width: place.preferred-width + 14px;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.scrim;
+                place := Text {
+                    text: root.at + 1;
+                    color: Theme.on-scrim;
+                    font-size: Theme.fs-sm;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            open := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.press(MakeAct.trends-show, root.at); }
+            }
+        }
+        Text {
+            height: 16px;
+            text: root.reel.since;
+            color: Theme.accent;
+            font-size: Theme.fs-sm;
+            font-weight: 600;
+            overflow: elide;
+            min-width: 0px;
+        }
+        HorizontalLayout {
+            height: 18px;
+            spacing: 10px;
+            alignment: start;
+            Count { glyph: Glyph.eye; number: root.reel.views; }
+            Count { glyph: Glyph.mask-heart; number: root.reel.likes; }
+            Count { glyph: Glyph.comment; number: root.reel.comments; }
+        }
+        Rectangle {
+            height: 36px;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.reel.title;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 600;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: top;
+            }
+            told := TouchArea { }
+            // The card has room for a few words; here is all of it.
+            Tip { text: "@" + root.reel.owner + "\n" + root.reel.why; active: told.has-hover; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                horizontal-stretch: 1;
+                label: I18n.t("trends.watch");
+                clicked => { root.press(MakeAct.trends-show, root.at); }
+            }
+            Button {
+                horizontal-stretch: 1;
+                primary: true;
+                enabled: root.idle;
+                label: I18n.t("trends.repeat");
+                clicked => { root.press(MakeAct.trends-repeat, root.at); }
+            }
+        }
+    }
+}
+
+/// The larger half of a wide launch screen: the week's clips as cards, or
+/// the accounts.
+export component TrendsPanel inherits Rectangle {
+    in property <MakeData> data;
+    /// The accounts are looked at, rather than the week.
+    in property <bool> on-accounts;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+    property <bool> idle: root.data.trends-doing == "";
+    /// All Claude said is shown, rather than the gist.
+    property <bool> whole;
+
+    border-radius: 18px;
+    background: Theme.launch-panel;
+    clip: true;
+
+    flick := Flickable {
+        content-width: self.width;
+        content-height: Math.max(self.height, page.preferred-height);
+        interactive: page.preferred-height > self.height;
+
+        page := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: flick.width;
+            height: self.preferred-height;
+            padding: 20px;
+            spacing: 12px;
+            alignment: start;
+
+            if !root.on-accounts: HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: I18n.t("trends.weekly");
+                        color: Theme.fg;
+                        font-size: 18px;
+                        font-weight: 700;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    if root.data.trends-found != "": Text {
+                        text: root.data.trends-found;
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+                if root.data.trends.length > 0: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: "Excel";
+                        clicked => { root.press(MakeAct.trends-table, 0); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        primary: root.data.trends.length == 0;
+                        label: root.data.trends.length == 0
+                            ? I18n.t1("trends.findFor", root.data.find-price)
+                            : I18n.t1("trends.refresh", root.data.find-price);
+                        enabled: root.idle && root.data.has-trends-key;
+                        clicked => { root.press(MakeAct.trends-find, 0); }
+                    }
+                }
+            }
+
+            Standing {
+                data: root.data;
+                press(act, row) => { root.press(act, row); }
+            }
+
+            if !root.on-accounts && root.data.trends.length == 0: Words {
+                text: I18n.t("trends.weekHint");
+            }
+            if !root.on-accounts && root.data.trends.length > 0 && root.data.trends-summary == "" && root.idle: Row {
+                Button {
+                    glyph: Glyph.sparkle;
+                    label: I18n.t("trends.studyNow");
+                    clicked => { root.press(MakeAct.trends-study, 0); }
+                }
+            }
+            if !root.on-accounts && root.data.trends-summary != "" && !root.whole: Rectangle {
+                background: Theme.field;
+                border-radius: 8px;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    Text {
+                        text: I18n.t("trends.aboutWeek");
+                        color: Theme.accent;
+                        font-size: Theme.fs;
+                        font-weight: 700;
+                    }
+                    Words {
+                        horizontal-stretch: 1;
+                        text: root.data.trends-summary;
+                        color: Theme.fg;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            glyph: Glyph.sparkle;
+                            label: I18n.t("trends.details");
+                            clicked => { root.whole = true; }
+                        }
+                    }
+                }
+            }
+            if !root.on-accounts && root.data.trends-summary != "" && root.whole: VerticalLayout {
+                spacing: 8px;
+                StudyBox {
+                    summary: root.data.trends-summary;
+                    works: root.data.trends-works;
+                    ideas: root.data.trends-ideas;
+                    hint: I18n.t("trends.studyHint");
+                }
+                Row {
+                    Button {
+                        label: I18n.t("common.close");
+                        clicked => { root.whole = false; }
+                    }
+                }
+            }
+
+            if !root.on-accounts: grid := Rectangle {
+                property <length> gap: 14px;
+                property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (196px + self.gap)));
+                property <length> card-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                property <length> card-h: self.card-w * 1.05 + 125px;
+                property <int> rows: Math.ceil(root.data.trends.length / self.cols);
+                height: Math.max(0px, self.rows * (self.card-h + self.gap) - self.gap);
+
+                for clip[index] in root.data.trends: TrendCard {
+                    x: Math.mod(index, grid.cols) * (grid.card-w + grid.gap);
+                    y: Math.floor(index / grid.cols) * (grid.card-h + grid.gap);
+                    width: grid.card-w;
+                    height: grid.card-h;
+                    reel: clip;
+                    at: index;
+                    idle: root.idle;
+                    press(act, row) => { root.press(act, row); }
+                }
+            }
+
+            if root.on-accounts: Accounts {
+                data: root.data;
+                idle: root.idle;
+                press(act, row) => { root.press(act, row); }
+                edited(field, text) => { root.edited(field, text); }
+                chose(pick, index) => { root.chose(pick, index); }
+            }
+
+            if root.data.has-trends-key: Words {
+                text: I18n.t2("trends.spent", root.data.trends-spent, root.data.trends-most);
+                font-size: Theme.fs-sm;
+            }
+        }
+    }
+
+    if flick.interactive: ThinScrollbar {
+        x: parent.width - self.width - 3px;
+        y: 0;
+        height: parent.height;
+        viewport: parent.height;
+        content: flick.content-height;
+        offset: -flick.content-y;
+        scrolled(to) => { flick.content-y = -to; }
+    }
+}
+
 export component TrendsPage inherits Rectangle {
     in property <MakeData> data;
     callback press(act: MakeAct, row: int);
@@ -156,36 +749,14 @@ export component TrendsPage inherits Rectangle {
                 }
             }
 
-            if !root.data.has-trends-key: Words {
-                text: I18n.t("trends.noKey");
-                color: Theme.warn;
-            }
-            if !root.data.has-trends-key: Row {
-                Button {
-                    primary: true;
-                    label: I18n.t("trends.enterKey");
-                    clicked => { root.press(MakeAct.open-accounts, 0); }
-                }
-            }
             if root.data.has-trends-key: Words {
                 text: I18n.t2("trends.spent", root.data.trends-spent, root.data.trends-most);
                 font-size: Theme.fs-sm;
             }
 
-            if !root.idle: HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    spacing: 6px;
-                    Words { text: root.data.trends-doing; color: Theme.fg; }
-                    Moving { }
-                }
-                Button {
-                    glyph: Glyph.stop;
-                    label: I18n.t("trends.stop");
-                    clicked => { root.press(MakeAct.trends-stop, 0); }
-                }
+            Standing {
+                data: root.data;
+                press(act, row) => { root.press(act, row); }
             }
 
             Row {
@@ -196,13 +767,13 @@ export component TrendsPage inherits Rectangle {
                 }
                 Button {
                     primary: root.on-channels;
-                    label: I18n.t("trends.tabChannel");
+                    label: I18n.t("trends.account");
                     clicked => { root.on-channels = true; }
                 }
             }
             if !root.on-channels: VerticalLayout {
                 spacing: 10px;
-                Heading { text: I18n.t("trends.week"); }
+                Heading { text: I18n.t("trends.weekly"); }
                 Words { text: I18n.t("trends.weekHint"); font-size: Theme.fs-sm; }
                 HorizontalLayout {
                     spacing: 6px;
@@ -229,23 +800,11 @@ export component TrendsPage inherits Rectangle {
                         clicked => { root.press(MakeAct.trends-study, 0); }
                     }
                 }
-                if root.data.trends-summary != "": Rectangle {
-                    background: Theme.field;
-                    border-radius: 8px;
-                    VerticalLayout {
-                        padding: 14px;
-                        spacing: 12px;
-                        Said { title: I18n.t("trends.study"); said: root.data.trends-summary; }
-                        if root.data.trends-works != "": Said {
-                            title: I18n.t("trends.works");
-                            said: root.data.trends-works;
-                        }
-                        if root.data.trends-ideas != "": Said {
-                            title: I18n.t("trends.ideas");
-                            said: root.data.trends-ideas;
-                        }
-                        Words { text: I18n.t("trends.studyHint"); font-size: Theme.fs-sm; }
-                    }
+                if root.data.trends-summary != "": StudyBox {
+                    summary: root.data.trends-summary;
+                    works: root.data.trends-works;
+                    ideas: root.data.trends-ideas;
+                    hint: I18n.t("trends.studyHint");
                 }
                 VerticalLayout {
                     for clip[row] in root.data.trends: TrendRow {
@@ -257,86 +816,12 @@ export component TrendsPage inherits Rectangle {
                     }
                 }
             }
-            if root.on-channels: VerticalLayout {
-                spacing: 10px;
-                Heading { text: I18n.t("trends.channels"); }
-                Words { text: I18n.t("trends.channelsHint"); font-size: Theme.fs-sm; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Field {
-                        horizontal-stretch: 1;
-                        value: root.data.channel;
-                        placeholder: "@name";
-                        edited(text) => { root.edited(MakeField.channel, text); }
-                    }
-                    Button {
-                        primary: true;
-                        label: I18n.t("trends.getTable");
-                        enabled: root.idle && root.data.has-trends-key && root.data.channel != "";
-                        clicked => { root.press(MakeAct.channel-add, 0); }
-                    }
-                }
-                SceneSelect {
-                    options: root.data.channel-shares;
-                    value: root.data.channel-share;
-                    chosen(index) => { root.chose(MakePick.channel-shares, index); }
-                }
-                VerticalLayout {
-                    for channel[row] in root.data.channels: SceneRow {
-                        property <bool> sure;
-                        first: row == 0;
-                        HorizontalLayout {
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 6px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: "@" + channel.name;
-                                    color: Theme.fg;
-                                    font-size: Theme.fs;
-                                    font-weight: 700;
-                                    overflow: elide;
-                                    min-width: 0px;
-                                }
-                                Text {
-                                    text: channel.standing;
-                                    color: Theme.fg-muted;
-                                    font-size: Theme.fs-sm;
-                                    overflow: elide;
-                                    min-width: 0px;
-                                }
-                            }
-                            Button {
-                                glyph: Glyph.reset;
-                                square: true;
-                                label: I18n.t("trends.again");
-                                enabled: root.idle && root.data.has-trends-key;
-                                clicked => { root.press(MakeAct.channel-read, row); }
-                            }
-                            Button {
-                                label: "Excel";
-                                clicked => { root.press(MakeAct.channel-table, row); }
-                            }
-                            Button {
-                                glyph: Glyph.trash;
-                                square: !sure;
-                                danger: sure;
-                                label: sure ? I18n.t("make.removeSure") : I18n.t("make.remove");
-                                clicked => {
-                                    if (sure) {
-                                        sure = false;
-                                        root.press(MakeAct.channel-remove, row);
-                                    } else {
-                                        sure = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if root.on-channels: Accounts {
+                data: root.data;
+                idle: root.idle;
+                press(act, row) => { root.press(act, row); }
+                edited(field, text) => { root.edited(field, text); }
+                chose(pick, index) => { root.chose(pick, index); }
             }
         }
     }

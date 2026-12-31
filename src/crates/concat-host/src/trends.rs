@@ -27,20 +27,25 @@ fn base() -> String {
 
 /// Reads the clips of Instagram's own trending topics.
 const TRENDING: &str = "s_actors~instagram-trending-reels";
-/// Finds some of them by another way, for when that brings too few.
-const SAMPLE: &str = "khadinakbar~instagram-trending-reels-scraper";
-/// Reads all of a channel's clips, and how many follow it.
+/// Looks clips up by what they are about.
+const SEARCH: &str = "deepmine~instagram-reels-search";
+/// Reads a channel's clips, and how many follow it. Instagram lists them by
+/// day alone, so the strongest are only known once all were read.
+const READER: &str = "deepmine~instagram-reels-scraper";
+/// The same for seven times as much, when the first one fails.
 const REELS: &str = "s_actors~instagram-reels-scraper";
-/// Reads how often a channel's clips were sent on, which the other does not
+/// Reads how often a channel's clips were sent on, which the others do not
 /// know.
 const SHARES: &str = "data-slayer~instagram-profile-reels";
 
 /// What Apify takes in dollars without a subscription, which is the most:
 /// for a clip from each of them.
 const TRENDING_EACH: f64 = 0.00064;
-const SAMPLE_EACH: f64 = 0.005;
-const REELS_EACH: f64 = 0.00058;
+const SEARCH_EACH: f64 = 0.00065;
+const READER_EACH: f64 = 0.00008;
 const SHARES_EACH: f64 = 0.0025;
+/// What a clip is taken to cost when Apify does not say.
+const DEAREST: f64 = 0.005;
 /// For starting, and for looking a channel up.
 const START: f64 = 0.006;
 /// Apify starts nothing for less.
@@ -48,11 +53,40 @@ const LEAST: f64 = 0.01;
 
 /// How many clips are asked for to choose the week's from.
 const FROM_TRENDING: usize = 100;
-const FROM_SAMPLE: usize = 40;
-/// Fewer views than this is no trend.
+const FROM_SEARCH: usize = 250;
+/// What is looked up: the kinds of clips that can be made with AI. The
+/// world's most watched are mostly sport and people showing themselves.
+const KINDS: [&str; 14] = [
+    "ai animation",
+    "ai film",
+    "ai video",
+    "ai commercial",
+    "3d animation",
+    "cartoon",
+    "animated story",
+    "anime",
+    "short film",
+    "comedy skit",
+    "funny commercial",
+    "creative ad",
+    "ki video",
+    "kurzfilm",
+];
+/// Fewer views than this is no trend; a kind has fewer than the world.
 const SEEN: u64 = 300_000;
-/// The most clips of a channel that can be read.
-const MOST_CLIPS: usize = 10_000;
+const SEEN_OF_KIND: u64 = 100_000;
+/// How many Claude chooses the week's from, how many of them at most were
+/// looked up, and how many one channel may have among them.
+const POOL: usize = 50;
+const LOOKED_UP: usize = 35;
+const OF_ONE: usize = 2;
+/// How many of a channel's clips are read, the newest.
+pub const MOST_CLIPS: usize = 1000;
+/// How many of them may be asked how often they were sent on: an account
+/// without a subscription is not told of more.
+const MOST_SENT: usize = 100;
+/// The most channels read in one go.
+pub const MOST_CHANNELS: usize = 20;
 /// How many the list of the week has.
 pub const TOP: usize = 20;
 
@@ -65,6 +99,8 @@ pub enum TrendError {
     NoMoney,
     /// There was nothing: what Apify says to it.
     Nothing(String),
+    /// There were clips, and Claude took none of them.
+    NoneFit,
     /// Something else: what.
     Failed(String),
     /// The person stopped it.
@@ -103,6 +139,10 @@ pub struct Clip {
     pub picture: PathBuf,
     /// Why it does well, as Claude sees it.
     pub why: String,
+    /// What kind of clip it is, in a word or two.
+    pub kind: String,
+    /// What holds the viewer, in a few words.
+    pub title: String,
 }
 
 /// What the week's clips have in common, as Claude sees it.
@@ -127,16 +167,83 @@ pub struct Channel {
     pub read: String,
     /// How many follow it.
     pub followers: Option<u64>,
-    /// Its clips, those seen most first.
+    /// Its strongest clips, those seen most first.
     pub clips: Vec<Clip>,
+    /// Out of how many they were chosen; zero when they are all there were.
+    pub looked: usize,
+    /// How often its clips were seen on average, the weak ones too.
+    pub average: u64,
+}
+
+impl Channel {
+    /// How many times its usual views `clip` has.
+    pub fn stronger(&self, clip: &Clip) -> Option<f64> {
+        let average = match self.average {
+            0 => average(&self.clips),
+            average => average,
+        };
+        (average > 0).then_some(clip.views? as f64 / average as f64)
+    }
+}
+
+/// How often `clips` were seen on average.
+fn average(clips: &[Clip]) -> u64 {
+    let views: Vec<u64> = clips.iter().filter_map(|clip| clip.views).collect();
+    views.iter().sum::<u64>() / (views.len() as u64).max(1)
+}
+
+/// What is wanted of the channels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wish {
+    /// Whose.
+    pub names: Vec<String>,
+    /// How many of the strongest of each; zero for all.
+    pub most: usize,
+    /// Of the last so many days; zero for all.
+    pub days: i64,
+    /// How often they were sent on too, which costs more.
+    pub sent: bool,
+}
+
+impl Default for Wish {
+    fn default() -> Self {
+        Wish {
+            names: Vec::new(),
+            most: 5,
+            days: 0,
+            sent: false,
+        }
+    }
+}
+
+impl Wish {
+    /// The most that reading one of the channels costs.
+    pub fn each(&self) -> f64 {
+        let read = MOST_CLIPS as f64 * READER_EACH;
+        if self.sent {
+            read + price(MOST_SENT, SHARES_EACH)
+        } else {
+            read
+        }
+    }
+
+    /// The most that reading them all costs.
+    pub fn cost(&self) -> f64 {
+        self.each() * self.names.len() as f64
+    }
 }
 
 /// What is kept of all this.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Trends {
-    /// The channels read.
+    /// The channels read last.
     pub channels: Vec<Channel>,
+    /// What their strongest clips have in common.
+    pub channels_study: Study,
+    /// What is wanted of which channels.
+    pub wish: Wish,
     /// The clips of the week.
     pub top: Vec<Clip>,
     /// What they have in common.
@@ -145,8 +252,6 @@ pub struct Trends {
     pub found: String,
     /// The most a month may cost, in dollars.
     pub limit: f64,
-    /// Read the shares of a channel too, which costs more.
-    pub shares: bool,
     /// The month `spent` is of, "2026-12".
     month: String,
     spent: f64,
@@ -156,12 +261,13 @@ impl Default for Trends {
     fn default() -> Self {
         Trends {
             channels: Vec::new(),
+            channels_study: Study::default(),
+            wish: Wish::default(),
             top: Vec::new(),
             study: Study::default(),
             found: String::new(),
             // What Apify gives away every month.
             limit: 5.0,
-            shares: true,
             month: String::new(),
             spent: 0.0,
         }
@@ -174,7 +280,14 @@ impl Trends {
     pub fn open(folder: &Path) -> Result<Trends, String> {
         match std::fs::read_to_string(folder.join("trends.json")) {
             Ok(text) => {
-                serde_json::from_str(&text).map_err(|error| format!("trends.json: {error}"))
+                let mut kept: Trends =
+                    serde_json::from_str(&text).map_err(|error| format!("trends.json: {error}"))?;
+                // Channels were kept without the wish once.
+                if kept.wish.names.is_empty() {
+                    let names = kept.channels.iter().map(|channel| channel.name.clone());
+                    kept.wish.names = names.take(MOST_CHANNELS).collect();
+                }
+                Ok(kept)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Trends::default()),
             Err(error) => Err(format!("trends.json: {error}")),
@@ -222,17 +335,7 @@ impl Trends {
 
     /// The most that looking for the week's clips costs.
     pub fn find_cost() -> f64 {
-        price(FROM_TRENDING, TRENDING_EACH) + price(FROM_SAMPLE, SAMPLE_EACH)
-    }
-
-    /// The most that reading a channel may cost: what is left, for nobody
-    /// knows beforehand how many clips there are.
-    pub fn channel_cost(&self) -> f64 {
-        let mut most = price(MOST_CLIPS, REELS_EACH);
-        if self.shares {
-            most += price(MOST_CLIPS, SHARES_EACH);
-        }
-        most.min(self.left())
+        price(FROM_SEARCH, SEARCH_EACH) + price(FROM_TRENDING, TRENDING_EACH)
     }
 }
 
@@ -249,6 +352,16 @@ pub fn key(config: &Path) -> Option<String> {
 /// Keeps `key` in `config`, for the person's eyes only.
 pub fn keep_key(config: &Path, key: &str) -> std::io::Result<()> {
     crate::lumean::write_key(config, "apify.key", key)
+}
+
+/// The names of all channels in `text`, which may be several.
+pub fn channel_names(text: &str) -> Option<Vec<String>> {
+    let typed = text.split(|letter: char| letter.is_whitespace() || ",;".contains(letter));
+    typed
+        .filter(|typed| !typed.is_empty())
+        .map(channel_name)
+        .collect::<Option<Vec<String>>>()
+        .filter(|names| !names.is_empty())
 }
 
 /// The channel's name in what was typed: its name, with or without the
@@ -296,6 +409,13 @@ fn days_now() -> i64 {
 /// Today, "2026-12-30".
 pub fn today() -> String {
     day(days_now())
+}
+
+/// How many days ago `text`, "2026-12-30", was.
+pub fn days_since(text: &str) -> Option<i64> {
+    let now = days_now();
+    // Nothing on Instagram is older than this.
+    (0..=8000).find(|ago| day(now - ago) == text)
 }
 
 /// The first day of the week that ends today.
@@ -380,7 +500,7 @@ fn charged(run: &Value) -> Option<f64> {
                     .or_else(|| {
                         told["eventTieredPricingUsd"]["FREE"]["tieredEventPriceUsd"].as_f64()
                     })
-                    .unwrap_or(SAMPLE_EACH);
+                    .unwrap_or(DEAREST);
                 price * count.as_f64().unwrap_or(0.0)
             })
             .sum(),
@@ -557,7 +677,7 @@ fn clip(row: &Value) -> Option<Clip> {
     };
     let count = |fields: &[&str]| fields.iter().find_map(|field| row[*field].as_u64());
     Some(Clip {
-        owner: text(&["ownerUsername", "creatorUsername"]).to_lowercase(),
+        owner: text(&["ownerUsername", "authorUsername"]).to_lowercase(),
         day: text(&["postedAt"]).get(..10).unwrap_or_default().to_owned(),
         caption: text(&["caption"]),
         views: count(&["plays", "playCount"]),
@@ -568,8 +688,8 @@ fn clip(row: &Value) -> Option<Clip> {
             .find_map(|field| row[*field].as_f64())
             .unwrap_or(0.0),
         link: link.to_owned(),
-        followers: count(&["profileFollowers"]),
-        cover: text(&["coverUrl", "thumbnailUrl", "displayUrl"]),
+        followers: count(&["profileFollowers", "authorFollowers"]),
+        cover: text(&["coverUrl", "cover", "thumbnailUrl", "displayUrl"]),
         video: text(&["videoUrl"]),
         ..Clip::default()
     })
@@ -621,82 +741,119 @@ fn share(clips: &mut [Clip], rows: &[Value]) -> usize {
     count
 }
 
-/// The clips of a week that begins on `begins`, those seen most first, and
-/// after them older ones while there is room.
-fn best(clips: Vec<Clip>, begins: &str) -> Vec<Clip> {
-    let mut seen = std::collections::HashSet::new();
-    let mut clips: Vec<Clip> = clips
-        .into_iter()
-        .filter(|clip| seen.insert(code(&clip.link).to_owned()))
-        .collect();
+/// Of `clips` the `most` seen most first, those since `begins` before older
+/// ones, and none that is in `beside` already or the third of its channel.
+fn best(clips: Vec<Clip>, begins: &str, most: usize, beside: Vec<Clip>) -> Vec<Clip> {
+    let mut clips = clips;
     clips.sort_by_key(|clip| {
         (
             clip.day.as_str() < begins,
             std::cmp::Reverse(clip.views.unwrap_or(0)),
         )
     });
-    clips.truncate(TOP);
-    clips
+    let mut chosen = beside;
+    for clip in clips {
+        if chosen.len() >= most {
+            break;
+        }
+        let again = chosen
+            .iter()
+            .any(|held| code(&held.link) == code(&clip.link));
+        let of_one = chosen
+            .iter()
+            .filter(|held| held.owner == clip.owner)
+            .count();
+        if !again && of_one < OF_ONE {
+            chosen.push(clip);
+        }
+    }
+    chosen
 }
 
-/// Looks for the clips the world watched most this week, and puts their
+/// Looks for this week's clips to choose from, those of the kinds that can
+/// be made with AI before what the whole world watched most, and puts their
 /// covers into `folder`. The clips themselves stay where they are.
 pub fn find(key: &str, folder: &Path, cancel: &AtomicBool) -> Outcome<Vec<Clip>> {
     let mut out = clips(run(
         key,
-        TRENDING,
+        SEARCH,
         &json!({
-            "postedWithin": "7 days",
-            "sortBy": "plays",
-            "minPlays": SEEN,
-            "maxReels": FROM_TRENDING,
-            // One thing everybody films would fill the list.
-            "maxReelsPerTopic": 5,
+            "keywords": KINDS,
+            "maxResultsPerKeyword": 30,
+            "maxResults": FROM_SEARCH,
+            "maxAgeDays": 7,
+            "minPlays": SEEN_OF_KIND,
+            "sortBy": "most_viewed",
         }),
-        price(FROM_TRENDING, TRENDING_EACH),
+        price(FROM_SEARCH, SEARCH_EACH),
         cancel,
     ));
+    let begins = week_begins();
+    out.found = out
+        .found
+        .map(|found| best(found, &begins, LOOKED_UP, Vec::new()));
     let more = match &out.found {
-        Ok(found) => found.len() < TOP,
+        Ok(_) => true,
         // The other would only fail as this one did.
         Err(TrendError::BadKey | TrendError::NoMoney | TrendError::Cancelled) => false,
         Err(error) => {
-            log::warn!("trends: the topics brought nothing: {error:?}");
+            log::warn!("trends: looking kinds up brought nothing: {error:?}");
             true
         }
     };
     if more && !cancel.load(Ordering::Relaxed) {
-        let sample = clips(run(
+        let world = clips(run(
             key,
-            SAMPLE,
+            TRENDING,
             &json!({
-                "maxResults": FROM_SAMPLE,
-                "minPlayCount": SEEN,
-                "includeMediaUrls": true,
+                "postedWithin": "7 days",
+                "sortBy": "plays",
+                "minPlays": SEEN,
+                "maxReels": FROM_TRENDING,
+                // One thing everybody films would fill the list.
+                "maxReelsPerTopic": 5,
             }),
-            price(FROM_SAMPLE, SAMPLE_EACH),
+            price(FROM_TRENDING, TRENDING_EACH),
             cancel,
         ));
-        out.cost += sample.cost;
-        match (&mut out.found, sample.found) {
-            (Ok(found), Ok(others)) => found.extend(others),
-            (Err(_), Ok(others)) => out.found = Ok(others),
-            (_, Err(error)) => log::warn!("trends: the sample brought nothing: {error:?}"),
+        out.cost += world.cost;
+        match world.found {
+            Ok(others) => {
+                let kinds = out.found.unwrap_or_default();
+                out.found = Ok(best(others, &begins, POOL, kinds));
+            }
+            Err(error) => log::warn!("trends: the topics brought nothing: {error:?}"),
         }
     }
-    out.found = out.found.map(|found| {
-        let mut top = best(found, &week_begins());
-        // Four at a time, or twenty covers take their while.
-        for some in top.chunks_mut(4) {
+    out.found = out.found.map(|mut found| {
+        // Four at a time, or fifty covers take their while.
+        for some in found.chunks_mut(4) {
             std::thread::scope(|scope| {
                 for clip in some {
                     scope.spawn(|| clip.picture = fetch(clip, &clip.cover, "jpg", folder, cancel));
                 }
             });
         }
-        top
+        found
     });
     out
+}
+
+/// The week's list out of `clips`: those with a number in `fit`, or the
+/// first ones when nobody chose; most seen first. The covers of the others
+/// are thrown away.
+pub fn keep(clips: Vec<Clip>, fit: Option<&[usize]>) -> Vec<Clip> {
+    let mut kept = Vec::new();
+    for (index, clip) in clips.into_iter().enumerate() {
+        let fits = fit.is_none_or(|fit| fit.contains(&(index + 1)));
+        if fits && kept.len() < TOP {
+            kept.push(clip);
+        } else if clip.picture.is_file() {
+            let _ = std::fs::remove_file(&clip.picture);
+        }
+    }
+    kept.sort_by_key(|clip| std::cmp::Reverse(clip.views.unwrap_or(0)));
+    kept
 }
 
 /// Brings what `link` leads to here, a file of `clip`; an empty path when it
@@ -766,49 +923,122 @@ fn from_instagram(link: &str) -> bool {
         .is_some_and(|host| host.ends_with(".cdninstagram.com") || host.ends_with(".fbcdn.net"))
 }
 
-/// Reads all clips of the channel `name`, with `shares` also how often they
-/// were sent on, for no more than `most` dollars.
-pub fn channel(
-    key: &str,
-    name: &str,
-    shares: bool,
-    most: f64,
-    cancel: &AtomicBool,
-) -> Outcome<Channel> {
-    let input = json!({ "profiles": [name], "maxReelsPerProfile": MOST_CLIPS });
-    let first = price(MOST_CLIPS, REELS_EACH).min(most);
-    let read = clips(run(key, REELS, &input, first, cancel));
+/// Reads the channel `name` and keeps its strongest clips, as `wish` has it.
+pub fn channel(key: &str, name: &str, wish: &Wish, cancel: &AtomicBool) -> Outcome<Channel> {
+    let most = MOST_CLIPS as f64 * READER_EACH;
+    let begins = (wish.days > 0).then(|| day(days_now() - wish.days));
+    let mut input = json!({
+        "profiles": [name],
+        "maxReelsPerProfile": MOST_CLIPS,
+        "includeComments": false,
+    });
+    if let Some(begins) = &begins {
+        input["onlyPostsNewerThan"] = json!(begins);
+    }
+    let mut read = clips(run(key, READER, &input, most, cancel));
+    let left = most - read.cost;
+    if let Err(error @ (TrendError::Failed(_) | TrendError::Nothing(_))) = &read.found
+        && left >= LEAST
+        && !cancel.load(Ordering::Relaxed)
+    {
+        log::warn!("trends: @{name} is read elsewhere: {error:?}");
+        let mut input = json!({ "profiles": [name], "maxReelsPerProfile": MOST_CLIPS });
+        if let Some(begins) = &begins {
+            input["postedAfter"] = json!(begins);
+        }
+        let other = clips(run(key, REELS, &input, left, cancel));
+        read.cost += other.cost;
+        if other.found.is_ok() {
+            read.found = other.found;
+            read.whole = other.whole;
+        }
+    }
     let (mut cost, mut whole) = (read.cost, read.whole);
-    let found = read.found.map(|mut clips| {
-        let left = price(clips.len(), SHARES_EACH).min(most - cost);
-        if shares && left >= LEAST && !cancel.load(Ordering::Relaxed) {
+    let found = read.found.map(|mut all| {
+        whole &= all.len() < MOST_CLIPS;
+        let (looked, usual) = (all.len(), average(&all));
+        let followers = all.iter().find_map(|clip| clip.followers);
+        // The newest first, to know how far back the strongest go.
+        all.sort_by(|one, other| other.day.cmp(&one.day));
+        let mut places: Vec<usize> = (0..all.len()).collect();
+        places.sort_by_key(|place| std::cmp::Reverse(all[*place].views));
+        if wish.most > 0 {
+            places.truncate(wish.most);
+        }
+        let back = places.iter().max().map_or(0, |place| place + 1);
+        let mut chosen: Vec<Clip> = places.iter().map(|place| all[*place].clone()).collect();
+        if wish.sent && !cancel.load(Ordering::Relaxed) {
+            // Three more: those pinned come before the newest.
+            let asked = (back + 3).min(looked).min(MOST_SENT);
             let input = json!({
                 "username": name,
-                "maxResults": clips.len(),
+                "maxResults": asked,
                 "compactOutput": true,
             });
-            let sent = run(key, SHARES, &input, left, cancel);
+            let sent = run(key, SHARES, &input, price(asked, SHARES_EACH), cancel);
             cost += sent.cost;
             // What was read already is worth keeping without them.
             match sent.found {
                 Ok(rows) => {
-                    let count = share(&mut clips, &rows);
-                    log::info!("trends: shares of {count} of {} clips", clips.len());
+                    let count = share(&mut chosen, &rows);
+                    log::info!("trends: shares of {count} of {} clips", chosen.len());
                 }
                 Err(error) => log::warn!("trends: no shares: {error:?}"),
             }
-        } else if shares {
-            whole = false;
         }
-        clips.sort_by_key(|clip| std::cmp::Reverse(clip.views));
         Channel {
             name: name.to_owned(),
             read: today(),
-            followers: clips.iter().find_map(|clip| clip.followers),
-            clips,
+            followers,
+            clips: chosen,
+            looked,
+            average: usual,
         }
     });
     Outcome { found, cost, whole }
+}
+
+/// What came of reading several channels.
+#[derive(Clone, Debug, Default)]
+pub struct Gathered {
+    /// Those that were read.
+    pub channels: Vec<Channel>,
+    /// Those that were not, and why.
+    pub failed: Vec<(String, TrendError)>,
+    /// Those of which older clips were left out.
+    pub cut: Vec<String>,
+    /// In dollars.
+    pub cost: f64,
+}
+
+/// Reads the channels of `wish` one after the other; `now` is told which.
+pub fn gather(key: &str, wish: &Wish, cancel: &AtomicBool, now: &dyn Fn(&str)) -> Gathered {
+    let mut out = Gathered::default();
+    for name in &wish.names {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        now(name);
+        let read = channel(key, name, wish, cancel);
+        out.cost += read.cost;
+        match read.found {
+            Ok(channel) => {
+                out.channels.push(channel);
+                if !read.whole {
+                    out.cut.push(name.clone());
+                }
+            }
+            Err(error) => {
+                // The next would only fail as this one did.
+                let over = matches!(error, TrendError::BadKey | TrendError::NoMoney);
+                out.failed.push((name.clone(), error));
+                if over {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -882,8 +1112,15 @@ mod tests {
         };
         let there = apify(vec![
             (201, state("RUNNING", 0)),
-            (200, state("SUCCEEDED", 2)),
-            (200, json!([row("a", "2026-01-01"), row("b", "2026-02-01")])),
+            (200, state("SUCCEEDED", 3)),
+            (
+                200,
+                json!([
+                    row("a", "2026-01-01"),
+                    row("b", "2026-02-01"),
+                    row("c", "2025-01-01")
+                ]),
+            ),
             // The shares come from another, by the clip's code.
             (201, state("SUCCEEDED", 1)),
             (
@@ -891,23 +1128,31 @@ mod tests {
                 json!([{ "media": { "code": "a", "share_count": 4 } }, { "code": "x" }]),
             ),
         ]);
-        let out = channel("secret", "wer", true, 0.5, &AtomicBool::new(false));
+        let wish = Wish {
+            most: 2,
+            sent: true,
+            ..Wish::default()
+        };
+        let out = channel("secret", "wer", &wish, &AtomicBool::new(false));
         let asked = there.join().expect("asked");
         let read = out.found.expect("a channel");
-        assert_eq!((read.clips.len(), read.followers), (2, Some(70)));
-        // The one seen most is first.
+        // Two of the three, the one seen most first.
+        assert_eq!((read.clips.len(), read.looked), (2, 3));
+        assert_eq!((read.followers, read.average), (Some(70), 6));
         assert_eq!(read.clips[0].day, "2026-02-01");
+        assert_eq!(read.stronger(&read.clips[0]), Some(1.5));
         assert_eq!(
             (read.clips[0].shares, read.clips[1].shares),
             (None, Some(4))
         );
         assert!(out.whole);
-        assert!((out.cost - 0.0178).abs() < 1e-9, "{}", out.cost);
-        assert!(asked[0].starts_with("POST /actors/s_actors~instagram-reels-scraper/runs?"));
-        assert!(asked[0].contains("maxTotalChargeUsd=0.5000"));
+        assert!((out.cost - 0.0204).abs() < 1e-9, "{}", out.cost);
+        assert!(asked[0].starts_with("POST /actors/deepmine~instagram-reels-scraper/runs?"));
+        assert!(asked[0].contains("maxTotalChargeUsd=0.0800"));
         assert!(asked[0].contains("Authorization: Bearer secret"));
-        assert!(asked[0].contains("\"maxReelsPerProfile\":10000"));
-        assert!(asked[3].contains("maxTotalChargeUsd=0.0110"));
+        assert!(asked[0].contains("\"maxReelsPerProfile\":1000"));
+        assert!(!asked[0].contains("onlyPostsNewerThan"));
+        assert!(asked[3].contains("maxTotalChargeUsd=0.0135"));
         // The key goes in the head, never in an address.
         assert!(
             asked
@@ -929,7 +1174,7 @@ mod tests {
             (403, "x", TrendError::Failed("403 no".into())),
         ] {
             let there = apify(vec![(code, no(kind))]);
-            let out = channel("k", "wer", false, 0.5, &AtomicBool::new(false));
+            let out = channel("k", "wer", &Wish::default(), &AtomicBool::new(false));
             there.join().expect("asked");
             assert_eq!((out.found.err(), out.cost), (Some(error), 0.0));
         }
@@ -942,7 +1187,7 @@ mod tests {
             (200, state("ABORTING", 0)),
             (200, state("ABORTED", 10)),
         ]);
-        let out = channel("k", "wer", false, 0.5, &AtomicBool::new(true));
+        let out = channel("k", "wer", &Wish::default(), &AtomicBool::new(true));
         let asked = there.join().expect("asked");
         assert!(asked[1].starts_with("POST /actor-runs/run1/abort"));
         assert_eq!(out.found.err(), Some(TrendError::Cancelled));
@@ -951,6 +1196,7 @@ mod tests {
 
     fn seen(link: &str, day: &str, views: u64) -> Clip {
         Clip {
+            owner: link.into(),
             link: format!("https://www.instagram.com/p/{link}/"),
             day: day.into(),
             views: Some(views),
@@ -993,7 +1239,7 @@ mod tests {
             seen("b", "2026-12-29", 50),
             seen("a", "2026-12-28", 10),
         ];
-        let links: Vec<String> = best(clips, "2026-12-23")
+        let links: Vec<String> = best(clips, "2026-12-23", 9, Vec::new())
             .into_iter()
             .map(|clip| clip.link)
             .collect();
@@ -1019,26 +1265,93 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_is_never_dearer_than_what_is_left() {
-        let mut trends = Trends {
-            limit: 0.5,
-            ..Trends::default()
+    fn what_channels_cost_is_known_beforehand() {
+        let mut wish = Wish {
+            names: vec!["a".into(); 5],
+            ..Wish::default()
         };
-        assert!((trends.channel_cost() - 0.5).abs() < 1e-9);
-        trends.limit = 100.0;
-        assert!((trends.channel_cost() - 30.812).abs() < 1e-9);
-        trends.shares = false;
-        assert!((trends.channel_cost() - 5.806).abs() < 1e-9);
-        assert!((Trends::find_cost() - 0.276).abs() < 1e-9);
+        assert!((wish.cost() - 0.4).abs() < 1e-9);
+        wish.sent = true;
+        assert!((wish.each() - 0.336).abs() < 1e-9);
+        assert!((Trends::find_cost() - 0.2385).abs() < 1e-9);
+    }
+
+    #[test]
+    fn several_channels_are_typed_at_once() {
+        let names = channel_names("@eins, zwei\nhttps://www.instagram.com/drei/");
+        assert_eq!(
+            names,
+            Some(vec!["eins".into(), "zwei".into(), "drei".into()])
+        );
+        assert_eq!(channel_names("eins und/oder"), None);
+        assert_eq!(channel_names("  "), None);
+    }
+
+    #[test]
+    fn days_are_counted_back() {
+        assert_eq!(days_since(&today()), Some(0));
+        assert_eq!(days_since(&week_begins()), Some(7));
+        assert_eq!(days_since(""), None);
+    }
+
+    #[test]
+    fn a_channel_that_fails_is_read_elsewhere_and_the_next_one_too() {
+        let row = |link: &str| json!([{ "reelUrl": format!("https://www.instagram.com/reel/{link}/"), "plays": 5 }]);
+        let there = apify(vec![
+            (201, state("FAILED", 0)),
+            (200, json!([])),
+            (201, state("SUCCEEDED", 1)),
+            (200, row("a")),
+            (201, state("SUCCEEDED", 1)),
+            (200, row("b")),
+        ]);
+        let wish = Wish {
+            names: vec!["eins".into(), "zwei".into()],
+            days: 90,
+            ..Wish::default()
+        };
+        let out = gather("k", &wish, &AtomicBool::new(false), &|_| ());
+        let asked = there.join().expect("asked");
+        let names: Vec<&str> = out.channels.iter().map(|held| held.name.as_str()).collect();
+        assert_eq!(names, ["eins", "zwei"]);
+        assert!(out.failed.is_empty());
+        let begins = day(days_now() - 90);
+        assert!(asked[0].contains(&format!("\"onlyPostsNewerThan\":\"{begins}\"")));
+        assert!(asked[2].contains("s_actors~instagram-reels-scraper"));
+        assert!(asked[2].contains(&format!("\"postedAfter\":\"{begins}\"")));
+        assert!(asked[4].contains("deepmine~instagram-reels-scraper"));
     }
 
     #[test]
     fn one_that_ran_out_of_money_is_not_whole() {
         let row = json!([{ "reelUrl": "https://www.instagram.com/reel/a/" }]);
-        let there = apify(vec![(201, state("SUCCEEDED", 5)), (200, row)]);
-        let out = channel("k", "wer", false, 0.018, &AtomicBool::new(false));
+        let there = apify(vec![(201, state("SUCCEEDED", 40)), (200, row)]);
+        let out = channel("k", "wer", &Wish::default(), &AtomicBool::new(false));
         there.join().expect("asked");
         assert!(out.found.is_ok() && !out.whole);
+    }
+
+    #[test]
+    fn no_channel_fills_the_list_and_what_was_looked_up_stays_first() {
+        let of = |code: &str, owner: &str, views| Clip {
+            owner: owner.into(),
+            ..seen(code, "2026-12-28", views)
+        };
+        let kinds = best(vec![of("k", "maler", 5)], "2026-12-23", 9, Vec::new());
+        let world = vec![
+            of("a", "liga", 90),
+            of("b", "liga", 80),
+            of("c", "liga", 70),
+            of("k", "maler", 5),
+            of("d", "du", 60),
+        ];
+        let all = best(world, "2026-12-23", 9, kinds);
+        let codes: Vec<&str> = all.iter().map(|clip| code(&clip.link)).collect();
+        assert_eq!(codes, ["k", "a", "b", "d"]);
+        let kept = keep(all.clone(), Some(&[1, 4]));
+        let codes: Vec<&str> = kept.iter().map(|clip| code(&clip.link)).collect();
+        assert_eq!(codes, ["d", "k"]);
+        assert_eq!(keep(all, None).len(), 4);
     }
 
     #[test]
@@ -1048,14 +1361,14 @@ mod tests {
             (201, state("SUCCEEDED", 1)),
             (
                 200,
-                json!([{ "reelUrl": "https://www.instagram.com/reel/a/", "ownerUsername": "Wer",
+                json!([{ "reelUrl": "https://www.instagram.com/reel/a/", "authorUsername": "Wer",
                          "postedAt": day, "plays": 400_000, "durationSeconds": 9.5 }]),
             ),
             (201, state("SUCCEEDED", 1)),
             (
                 200,
-                json!([{ "reelUrl": "https://www.instagram.com/reel/b/", "creatorUsername": "du",
-                         "postedAt": day, "playCount": 900_000 }]),
+                json!([{ "reelUrl": "https://www.instagram.com/reel/b/", "ownerUsername": "du",
+                         "postedAt": day, "plays": 900_000 }]),
             ),
         ]);
         let folder = std::env::temp_dir().join("concat-trends-none");
@@ -1063,9 +1376,9 @@ mod tests {
         let asked = there.join().expect("asked");
         let top = out.found.expect("clips");
         let owners: Vec<&str> = top.iter().map(|clip| clip.owner.as_str()).collect();
-        assert_eq!(owners, ["du", "wer"]);
-        assert!(asked[0].contains("\"postedWithin\":\"7 days\""));
-        assert!(asked[2].contains("khadinakbar"));
+        assert_eq!(owners, ["wer", "du"]);
+        assert!(asked[0].contains("deepmine") && asked[0].contains("\"maxAgeDays\":7"));
+        assert!(asked[2].contains("\"postedWithin\":\"7 days\""));
     }
 
     #[test]
