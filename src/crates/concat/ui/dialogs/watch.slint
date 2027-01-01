@@ -220,16 +220,6 @@ export component WatchPage inherits Rectangle {
                 Number { number: root.reel.likes; name: I18n.t("watch.likes"); }
                 Number { number: root.reel.comments; name: I18n.t("watch.comments"); }
             }
-            if root.wide && root.reel.why != "": VerticalLayout {
-                spacing: 5px;
-                Text {
-                    text: I18n.t("trends.colWhy");
-                    color: Theme.fg;
-                    font-size: Theme.fs;
-                    font-weight: 700;
-                }
-                Words { text: root.reel.why; color: Theme.fg; }
-            }
             if root.wide: Rectangle { vertical-stretch: 1; }
             Button {
                 block: true;

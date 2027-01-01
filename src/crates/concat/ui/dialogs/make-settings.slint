@@ -394,6 +394,11 @@ export component ClaudePage inherits VerticalLayout {
                 clicked => { root.press(MakeAct.save-skill, 0); }
             }
             Button {
+                glyph: Glyph.reset;
+                label: I18n.t("make.fetchSkill");
+                clicked => { root.press(MakeAct.fetch-skill, 0); }
+            }
+            Button {
                 glyph: Glyph.trash;
                 danger: root.sure;
                 label: root.sure ? I18n.t("make.removeSure") : I18n.t("make.remove");

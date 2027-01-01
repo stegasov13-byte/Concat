@@ -5,12 +5,13 @@
 
 use super::cards::{Progress, Remedy, progress};
 use super::radar::{self, DAYS, MOSTS, called, dollars, grouped, strongest};
+use super::talk::{line, said_at};
 use super::*;
 use crate::studio::sync;
 use crate::ui::{
     MakeAccountRow, MakeCardRow, MakeChangeRow, MakeFactRow, MakeFoundRow, MakeJobRow, MakeLineRow,
-    MakePictureRow, MakeReelRow, MakeSaidRow, MakeShelfRow, MakeShotRow, MakeSpanRow, MakeTrendRow,
-    MakeVoiceRow,
+    MakePictureRow, MakeReelRow, MakeSaidRow, MakeShelfRow, MakeShotRow, MakeSkillRow, MakeSpanRow,
+    MakeTalkRow, MakeTrendRow, MakeVoiceRow,
 };
 use concat_host::breakdown::Stage;
 use concat_host::dreamina::{image_free, image_ratios, image_sizes};
@@ -21,7 +22,10 @@ use slint::StyledText;
 
 /// The widest a picture is shown on a card, and looked at large.
 const SMALL: u32 = 240;
+const WIDE: u32 = 720;
 const LARGE: u32 = 2400;
+/// The person's own words are folded from so many letters on.
+const LONG: usize = 700;
 
 /// The rows the window shows. They are changed in place: a list that is
 /// another one each time would take the field typed in away from under the
@@ -30,6 +34,9 @@ const LARGE: u32 = 2400;
 pub(super) struct Lists {
     said: Rc<VecModel<MakeSaidRow>>,
     changes: Rc<VecModel<MakeChangeRow>>,
+    chosen: Rc<VecModel<SharedString>>,
+    skill_rows: Rc<VecModel<MakeSkillRow>>,
+    talks: Rc<VecModel<MakeTalkRow>>,
     cards: Rc<VecModel<MakeCardRow>>,
     pictures: Rc<VecModel<MakePictureRow>>,
     accounts: Rc<VecModel<MakeAccountRow>>,
@@ -120,7 +127,7 @@ fn times(stronger: f64) -> String {
 }
 
 /// "2026-12-28" as "28.12."; as it is when it is no day.
-fn short_day(day: &str) -> String {
+pub(super) fn short_day(day: &str) -> String {
     match (day.get(5..7), day.get(8..10)) {
         (Some(month), Some(day)) => format!("{day}.{month}."),
         _ => day.to_owned(),
@@ -139,7 +146,7 @@ pub(super) fn since(day: &str) -> String {
 }
 
 /// A step's name.
-pub(super) fn step_name(step: Step) -> String {
+pub fn step_name(step: Step) -> String {
     match step {
         Step::Story => t("make.story"),
         Step::People => t("make.people"),
@@ -245,6 +252,28 @@ fn undoes(asked: &Asked) -> bool {
     )
 }
 
+/// How far the cards of a step are, in a line.
+fn counts(cards: &[MakeCardRow]) -> String {
+    let of = |state: i32, taken: bool| {
+        let count = cards
+            .iter()
+            .filter(|card| card.state == state && (card.taken && card.state == 2) == taken)
+            .count();
+        (count > 0).then_some(count)
+    };
+    [
+        of(2, true).map(|count| tf("film.countTaken", &[&count])),
+        of(2, false).map(|count| tf("film.countReady", &[&count])),
+        of(1, false).map(|count| tf("film.countMaking", &[&count])),
+        of(0, false).map(|count| tf("film.countOpen", &[&count])),
+        of(3, false).map(|count| tf("film.countFailed", &[&count])),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 fn credits(credits: u32) -> SharedString {
     match credits {
         0 => SharedString::default(),
@@ -304,6 +333,15 @@ impl MakePane {
             .borrow_mut()
             .entry(file.to_owned())
             .or_insert_with(|| Self::read_picture(file, SMALL))
+            .clone()
+    }
+
+    /// The same for the width of a card.
+    fn small_wide(&self, file: &Path) -> slint::Image {
+        self.wides
+            .borrow_mut()
+            .entry(file.to_owned())
+            .or_insert_with(|| Self::read_picture(file, WIDE))
             .clone()
     }
 
@@ -373,6 +411,15 @@ impl MakePane {
             .filter(|(_, said)| said.step == self.view)
             .map(|(row, said)| {
                 for (index, asked) in said.changes.iter().enumerate() {
+                    let change = &asked.change;
+                    let skill = change.what == What::Skill;
+                    let of_skill = |text: &str| -> SharedString {
+                        if skill {
+                            text.trim().into()
+                        } else {
+                            SharedString::default()
+                        }
+                    };
                     changes.push(MakeChangeRow {
                         said: row as i32,
                         index: index as i32,
@@ -388,6 +435,10 @@ impl MakePane {
                             _ => SharedString::default(),
                         },
                         undoes: undoes(asked),
+                        skill: of_skill(&change.name),
+                        section: of_skill(&change.kind),
+                        old: of_skill(&change.old),
+                        new: of_skill(&change.text),
                     });
                 }
                 let text = if said.draft.is_empty() {
@@ -395,11 +446,28 @@ impl MakePane {
                 } else {
                     format!("{}\n\n{}", said.text, said.draft)
                 };
+                let (brief, brief_note, picture) = match &said.brief {
+                    Some(brief) => (
+                        brief.title.clone(),
+                        brief.note.clone(),
+                        Some(&brief.picture),
+                    ),
+                    None if said.mine && text.chars().count() > LONG => {
+                        (line(&text, 110), String::new(), None)
+                    }
+                    None => Default::default(),
+                };
                 MakeSaidRow {
                     at: row as i32,
                     mine: said.mine,
                     trouble: said.trouble,
-                    sheet: said.sheet,
+                    time: said_at(said.at).into(),
+                    brief: brief.into(),
+                    brief_note: brief_note.into(),
+                    brief_shown: picture
+                        .filter(|file| file.is_file())
+                        .map(|file| self.small(file))
+                        .unwrap_or_default(),
                     rich: if said.mine || said.trouble {
                         StyledText::default()
                     } else {
@@ -434,8 +502,22 @@ impl MakePane {
                         });
                     }
                 }
+                let art = match card.file() {
+                    Some(file) if pictured => super::listen::Art {
+                        poster: self.small_wide(file),
+                        ..Default::default()
+                    },
+                    Some(file) => self.art(file),
+                    None => Default::default(),
+                };
                 MakeCardRow {
                     at: row as i32,
+                    taken: card.taken(),
+                    chosen: card.chosen as i32,
+                    many: card.files.len() > 1,
+                    bars: art.bars,
+                    poster: art.poster,
+                    length: art.length,
                     name: card.name.as_str().into(),
                     kind: kind_name(&card.kind).into(),
                     text: card.text.as_str().into(),
@@ -628,9 +710,6 @@ impl MakePane {
         if !kept.found.is_empty() {
             data.trends_found = tf("trends.found", &[&kept.found]).into();
         }
-        data.trends_summary = kept.study.summary.as_str().into();
-        data.trends_works = points(&kept.study.works);
-        data.trends_ideas = points(&kept.study.ideas);
         let number = |number: Option<u64>| number.map_or_else(|| "–".to_owned(), grouped);
         data.trends = put(
             &self.lists.trends,
@@ -650,15 +729,9 @@ impl MakePane {
                     )
                     .into(),
                     caption: clip.caption.replace('\n', " ").into(),
-                    why: clip.why.as_str().into(),
                     owner: clip.owner.as_str().into(),
                     since: since(&clip.day).into(),
-                    kind: clip.kind.as_str().into(),
-                    title: match clip.title.trim() {
-                        "" => called(clip),
-                        title => title,
-                    }
-                    .into(),
+                    title: called(clip).into(),
                     views: short(clip.views).into(),
                     likes: short(clip.likes).into(),
                     comments: short(clip.comments).into(),
@@ -938,6 +1011,82 @@ impl MakePane {
         );
     }
 
+    /// The chat on screen, of the film or of none.
+    fn chat_data(&self, data: &mut MakeData) {
+        let lists = &self.lists;
+        let (said, changes) = self.said_rows();
+        data.said = put(&lists.said, said);
+        data.changes = put(&lists.changes, changes);
+        data.question = self.question.as_str().into();
+        data.thinking = self.thinking.is_some();
+        data.thinking_for = self
+            .since
+            .filter(|_| data.thinking)
+            .map_or(0, |since| since.elapsed().as_secs() as i32);
+        data.stoppable = data.thinking || self.quoting.is_some();
+        data.live = self.styled(&self.live);
+        data.signed_out = self.signed_out;
+        let chosen = &self.steps.skills;
+        data.chosen = put_names(&lists.chosen, chosen.iter().cloned());
+        if self.picking
+            && let Some(skills) = &self.skills
+        {
+            let notes = skills.notes();
+            data.picking = true;
+            data.skill_query = self.skill_query.as_str().into();
+            data.skills_over = skills.too_many(chosen) as i32;
+            data.skill_rows = put(
+                &lists.skill_rows,
+                self.names_found()
+                    .into_iter()
+                    .map(|name| MakeSkillRow {
+                        note: notes
+                            .get(&name)
+                            .map(|note| line(note, 120))
+                            .unwrap_or_default()
+                            .into(),
+                        chosen: chosen.contains(&name),
+                        name: name.into(),
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// What the launch screen has besides the trends: the way back to the
+    /// film, and the chats that belong to none.
+    fn home_data(&self, data: &mut MakeData) {
+        if let Some(folder) = self.left() {
+            data.back = file_name(folder).into();
+            data.back_writing = self.writing_in(folder);
+        }
+        if !self.talking {
+            return;
+        }
+        data.talk = true;
+        self.chat_data(data);
+        if let Some(name) = self.skill_about() {
+            data.skill_changed = self
+                .skills
+                .as_ref()
+                .is_some_and(|skills| skills.earlier(&name).is_some());
+            data.about_skill = name.into();
+        }
+        data.talks = put(
+            &self.lists.talks,
+            self.talks()
+                .into_iter()
+                .map(|(folder, said)| MakeTalkRow {
+                    title: said.title.into(),
+                    when: moment(said.at).into(),
+                    writing: self.writing_in(&folder),
+                    unread: said.unread,
+                    current: self.talk.as_ref() == Some(&folder),
+                })
+                .collect(),
+        );
+    }
+
     /// The window's.
     pub fn data(&self, studio: &Studio) -> MakeData {
         // Behind an open project with nothing of it shown there is nothing
@@ -1009,12 +1158,15 @@ impl MakePane {
         if settings || self.radar.open || self.project.is_none() {
             self.radar_data(&mut data);
         }
+        if self.project.is_none() {
+            self.home_data(&mut data);
+        }
         if !self.open {
             return data;
         }
+        self.chat_data(&mut data);
 
         let jobs = self.jobs();
-        let (said, changes) = self.said_rows();
         let (cards, pictures) = self.card_rows(&jobs);
         let step = self.viewed();
         data.view = self.view as i32;
@@ -1023,16 +1175,23 @@ impl MakePane {
             .iter()
             .filter(|step| self.steps.accepted(**step))
             .count() as i32;
-        data.sheet_said = said.iter().any(|said| said.sheet);
-        data.said = put(&lists.said, said);
-        data.changes = put(&lists.changes, changes);
+        data.film_name = self
+            .project
+            .as_deref()
+            .map(file_name)
+            .unwrap_or_default()
+            .into();
+        data.counts = counts(&cards).into();
+        data.ready = match step {
+            Step::Story => !self.steps.story.trim().is_empty(),
+            Step::Board => !self.steps.board.trim().is_empty(),
+            Step::People | Step::Voice | Step::Video => {
+                !cards.is_empty() && cards.iter().all(|card| card.taken)
+            }
+            Step::Montage | Step::Publish => true,
+        };
         data.cards = put(&lists.cards, cards);
         data.pictures = put(&lists.pictures, pictures);
-        data.question = self.question.as_str().into();
-        data.thinking = self.thinking.is_some();
-        data.stoppable = self.thinking.is_some() || self.quoting.is_some();
-        data.live = self.styled(&self.live);
-        data.signed_out = self.signed_out;
         data.used = self.used().into();
         data.rules = self.steps.rules.as_str().into();
         data.sets = put_names(

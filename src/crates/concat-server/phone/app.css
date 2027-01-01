@@ -70,6 +70,16 @@ img.i, video.i { object-fit: cover; border-radius: 12px; display: block; backgro
 .say { border-radius: 18px 18px 18px 5px; background: #1c1c20; padding: 11px 14px; width: fit-content; max-width: 90%; overflow-wrap: anywhere; }
 .say.mine { margin-left: auto; max-width: 82%; background: var(--bubble); border-radius: 18px 18px 5px 18px; padding: 10px 14px; }
 .say.bad { border: 1px solid #6b4a14; }
+.from { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin-bottom: -6px; }
+.from.mine { justify-content: flex-end; }
+.from .m { font-weight: 400; }
+.ai { width: 16px; height: 16px; border-radius: 5px; background: var(--light); }
+.say summary { list-style: none; cursor: pointer; }
+.say summary::-webkit-details-marker { display: none; }
+.tight { padding-left: 6px; padding-right: 6px; font-size: 14px; }
+.was, .will { border-radius: 9px; padding: 8px 10px; margin: 3px 0 7px; }
+.was { background: #3c2026; }
+.will { background: #12382f; }
 .say > .who { color: var(--light); font-weight: 600; font-size: 13px; margin-bottom: 3px; }
 .change { border-top: 1px solid #36363c; margin-top: 10px; padding-top: 10px; }
 .pb { height: 5px; border-radius: 3px; background: #36363c; overflow: hidden; }

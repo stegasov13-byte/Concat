@@ -97,13 +97,7 @@ impl MakePane {
             }
         }
         about.push_str(&self.about_cards());
-        if let Some(skills) = &self.skills {
-            about.push_str(&format!(
-                "Skills there are (the text of one that is not under Skill in the rules is shown \
-                 to you when the person names it): {}\n",
-                skills.names().join(", ")
-            ));
-        }
+        about.push_str(&self.about_skills());
         if let Some(scene) = studio.scene.scene() {
             about.push_str(&format!(
                 "Clip's scene \"{}\", {} s, prompt:\n{}\n",
@@ -133,6 +127,26 @@ impl MakePane {
         about
     }
 
+    /// The skills there are, as Claude is told them.
+    fn about_skills(&self) -> String {
+        let Some(skills) = &self.skills else {
+            return String::new();
+        };
+        let chosen = if self.steps.skills.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "The person chose for this chat: {}. Work by these.\n",
+                self.steps.skills.join(", ")
+            )
+        };
+        format!(
+            "Skills there are (the text of one that is not under Skill in the rules is shown to \
+             you when the person names it): {}\n{chosen}",
+            skills.names().join(", ")
+        )
+    }
+
     /// The set of skills the project is made with; whether its clips come
     /// from HappyWan.
     pub(super) fn set(&self) -> (&str, bool) {
@@ -149,7 +163,15 @@ impl MakePane {
             return concat_host::skills::Rules::default();
         };
         let question = question.to_lowercase();
-        let mut more = self.personal.placed_on(step);
+        // What the person chose for the chat comes first.
+        let mut more = self.steps.skills.clone();
+        if !self.free() {
+            for name in self.personal.placed_on(step) {
+                if !more.contains(&name) {
+                    more.push(name);
+                }
+            }
+        }
         if !question.is_empty() {
             for name in skills.names() {
                 if question.contains(&name.to_lowercase()) && !more.contains(&name) {
@@ -157,7 +179,11 @@ impl MakePane {
                 }
             }
         }
-        let (set, wan) = self.set();
+        let (set, wan) = if self.free() {
+            ("none", false)
+        } else {
+            self.set()
+        };
         skills.rules(set, step, wan, &more)
     }
 
@@ -171,6 +197,10 @@ impl MakePane {
         };
         add("For this project", &self.steps.rules);
         add("For every project", &self.personal.instruction);
+        if self.free() {
+            add("Skills", &self.skills_for(step, question).text);
+            return rules;
+        }
         add(
             "Skills for this step",
             &self.skills_for(step, question).text,
@@ -204,13 +234,18 @@ impl MakePane {
         let mut before = last(said(false).collect(), OVERHEARD);
         before.extend(last(said(true).collect(), REMEMBERED));
         Topic {
-            about: self.about(studio),
+            free: self.free(),
+            about: if self.free() {
+                self.about_skills()
+            } else {
+                self.about(studio)
+            },
             rules: self.rules(step, question),
             before,
             // Its pictures are read with every question, so only where
             // clips are what it is about.
             clip: piece(studio)
-                .filter(|_| step as usize >= Step::Video as usize)
+                .filter(|_| !self.free() && step as usize >= Step::Video as usize)
                 .map(|(_, file, _, from, to)| {
                     let part = (to - from) / 4.0;
                     (file, (0..4).map(|at| from + part * f64::from(at)).collect())
@@ -222,7 +257,13 @@ impl MakePane {
     // ── a question and its answer ──
 
     pub(super) fn ask(&mut self, question: String, studio: &mut Studio) {
-        if question.trim().is_empty() || self.project.is_none() {
+        self.ask_with(question, None, studio);
+    }
+
+    /// Asks `question`; the chat shows `brief` in its place until the person
+    /// unfolds it.
+    pub(super) fn ask_with(&mut self, question: String, brief: Option<Brief>, studio: &mut Studio) {
+        if question.trim().is_empty() || self.place().is_none() {
             return;
         }
         if self.thinking.is_some() {
@@ -233,16 +274,18 @@ impl MakePane {
         let step = self.viewed();
         let topic = self.topic(step, &question, studio);
         self.asked_with = std::mem::take(&mut self.attached);
-        self.steps.chat.push(Said {
+        self.picking = false;
+        self.steps.say(Said {
             mine: true,
+            brief,
             text: question.trim().to_owned(),
             step: self.view,
             ..Said::default()
         });
         self.save(studio);
-        self.run += 1;
+        let (run, language) = (self.next_run(), language());
         self.live.clear();
-        let (run, language) = (self.run, language());
+        self.since = Some(std::time::Instant::now());
         let cancel = Arc::new(AtomicBool::new(false));
         self.thinking = Some(Arc::clone(&cancel));
         if !start(move || {
@@ -267,8 +310,11 @@ impl MakePane {
             Ok(reply) => reply,
             Err(error) => {
                 self.signed_out = error == EyesError::SignedOut;
-                // Asked again without typing it again.
-                if let Some(asked) = self.steps.chat.pop_if(|said| said.mine) {
+                // Asked again without typing it again; in a chat that is not
+                // on screen the question stays where it is.
+                if !self.aside
+                    && let Some(asked) = self.steps.chat.pop_if(|said| said.mine)
+                {
                     self.question = asked.text;
                     self.attached = std::mem::take(&mut self.asked_with);
                 }
@@ -281,7 +327,7 @@ impl MakePane {
         };
         self.signed_out = false;
         let at = self.steps.chat.len();
-        self.steps.chat.push(Said {
+        self.steps.say(Said {
             text: reply.answer,
             step: step as usize,
             ..Said::default()
@@ -347,7 +393,7 @@ impl MakePane {
         for held in &mut self.steps.chat {
             held.sheet &= held.step != step as usize;
         }
-        self.steps.chat.push(Said {
+        self.steps.say(Said {
             text: said,
             step: step as usize,
             sheet: true,
@@ -409,6 +455,21 @@ impl MakePane {
 
     /// Whether a change is made without the person being asked again.
     fn may(&self, change: &Change) -> bool {
+        // Nothing of the film on screen is touched for one that is not.
+        if self.aside
+            && (cuts(change.what)
+                || matches!(
+                    change.what,
+                    What::Film | What::Step | What::Prepare | What::Undo
+                )
+                || change.uses.iter().any(|used| used.reference == "own"))
+        {
+            return false;
+        }
+        // There is no film to change.
+        if self.free() && change.what != What::Rule {
+            return false;
+        }
         let open = |step: Step| !self.steps.accepted(step);
         match change.what {
             What::Story => open(Step::Story),
@@ -427,7 +488,7 @@ impl MakePane {
                 }
                 None => change.what == What::Card,
             },
-            What::Generate | What::Accept | What::Redo => false,
+            What::Skill | What::Generate | What::Accept | What::Redo => false,
             _ => true,
         }
     }
@@ -491,7 +552,7 @@ impl MakePane {
                     .changed(name, &change.old, &change.text)
                     .ok_or_else(|| tf("make.notInSkill", &[&name]))?;
                 skills
-                    .write(name, &after)
+                    .edit(name, &after)
                     .map_err(|error| tf("scene.fileFailed", &[&error]))?;
                 self.skill = None;
                 Ok(before)
@@ -760,6 +821,9 @@ impl MakePane {
                 self.make(&mut asked, studio);
             }
             (MakeAct::ChangeLeave, Standing::Offered) => asked.standing = Standing::Undone,
+            // Nothing else can be asked while Claude answers.
+            (MakeAct::ChangeAnew, _) if self.thinking.is_some() => return,
+            (MakeAct::ChangeAnew, Standing::Offered) => asked.standing = Standing::Undone,
             (MakeAct::ChangeUndo, Standing::Made) if cuts(asked.change.what) => {
                 self.undo_edits(said, studio);
                 return;
@@ -782,6 +846,9 @@ impl MakePane {
             *held = asked;
         }
         self.save(studio);
+        if act == MakeAct::ChangeAnew {
+            self.ask(t("talk.another"), studio);
+        }
     }
 
     /// Takes back every edit the message `at` made to the timeline, unless
@@ -821,7 +888,7 @@ impl MakePane {
             What::Skill => {
                 let skills = self.skills.as_ref().ok_or_else(String::new)?;
                 match before {
-                    Some(text) => skills.write(&change.name, &text),
+                    Some(text) => skills.edit(&change.name, &text),
                     None => skills.remove(&change.name),
                 }
                 .map_err(|error| tf("scene.fileFailed", &[&error]))?;
@@ -877,7 +944,10 @@ mod tests {
 
     #[test]
     fn what_was_accepted_or_costs_waits_for_the_person() {
-        let mut pane = MakePane::default();
+        let mut pane = MakePane {
+            project: Some(PathBuf::from("film")),
+            ..MakePane::default()
+        };
         let change = |what, name: &str| Change {
             what,
             name: name.to_owned(),
@@ -895,6 +965,13 @@ mod tests {
         assert!(pane.may(&change(What::Card, "mila")));
         assert!(!pane.may(&change(What::Generate, "")));
         assert!(!pane.may(&change(What::Accept, "")));
+        assert!(!pane.may(&change(What::Skill, "scenario")));
+        // For a chat that is not on screen nothing of the timeline is cut.
+        assert!(pane.may(&change(What::ClipRemove, "1")));
+        pane.aside = true;
+        assert!(!pane.may(&change(What::ClipRemove, "1")));
+        assert!(pane.may(&change(What::Story, "")));
+        pane.aside = false;
         pane.steps.accept(Step::Story);
         assert!(!pane.may(&change(What::Story, "")));
         pane.steps.accept(Step::People);

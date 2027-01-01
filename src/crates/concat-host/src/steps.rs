@@ -116,6 +116,67 @@ pub struct Said {
     /// Something went wrong, rather than being said.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trouble: bool,
+    /// When it was said, in seconds since 1970; 0 in older projects.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub at: u64,
+    /// What a long text is shown as until it is unfolded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
+}
+
+/// A long text in short: a clip taken apart, that a film is to be made like.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Brief {
+    /// What it is.
+    pub title: String,
+    /// What is in it.
+    pub note: String,
+    /// What it looks like.
+    #[serde(default)]
+    pub picture: PathBuf,
+}
+
+fn nothing(number: &u64) -> bool {
+    *number == 0
+}
+
+/// What the clock on the wall showed `at` seconds after 1970, as
+/// `"2026-12-28"` and `"14:42"`.
+pub fn clock(at: u64) -> (String, String) {
+    let away = seconds_east(at);
+    let local = at.saturating_add_signed(away);
+    let minutes = local / 60;
+    (
+        crate::trends::day((local / 86_400) as i64),
+        format!("{}:{:02}", minutes / 60 % 24, minutes % 60),
+    )
+}
+
+/// How far the clock here is ahead of Greenwich's.
+#[cfg(unix)]
+fn seconds_east(at: u64) -> i64 {
+    let at = at as libc::time_t;
+    // SAFETY: all of `tm` may be zero, and both pointers are to values that
+    // live through the call.
+    unsafe {
+        let mut here: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&at, &mut here).is_null() {
+            return 0;
+        }
+        here.tm_gmtoff
+    }
+}
+
+#[cfg(not(unix))]
+fn seconds_east(_: u64) -> i64 {
+    0
+}
+
+/// Now, as [`Said::at`] counts.
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// A file of another card that a card's text refers to.
@@ -158,8 +219,8 @@ pub struct Card {
     /// Which of them is taken.
     #[serde(default)]
     pub chosen: usize,
-    /// Of a clip, the file the person watched and accepted: a new one in
-    /// its place is not.
+    /// The file the person looked at or listened to and accepted: a new one
+    /// in its place is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<PathBuf>,
     /// The person approved it, and it has not been started yet. Not kept:
@@ -175,6 +236,11 @@ impl Card {
     /// The file taken.
     pub fn file(&self) -> Option<&PathBuf> {
         self.files.get(self.chosen).or(self.files.first())
+    }
+
+    /// Whether the person accepted what is there now.
+    pub fn taken(&self) -> bool {
+        self.kept.is_some() && self.kept.as_ref() == self.file()
     }
 }
 
@@ -226,6 +292,12 @@ pub struct Steps {
     /// Who is spoken by which voice, both by name.
     #[serde(default)]
     pub casting: BTreeMap<String, String>,
+    /// The skills the person chose for the chat, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// Claude answered while the person was elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 impl Steps {
@@ -242,6 +314,11 @@ impl Steps {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Steps::default()),
             Err(error) => Err(format!("{FILE}: {error}")),
         }
+    }
+
+    /// Adds to the chat, with the time it is.
+    pub fn say(&mut self, said: Said) {
+        self.chat.push(Said { at: now(), ..said });
     }
 
     /// Takes over what was kept when there were five steps: between the

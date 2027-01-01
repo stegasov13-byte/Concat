@@ -286,7 +286,6 @@ function drawTrends() {
     <div class="t clamp">${esc(item.title)}</div><div class="s l">${esc([item.owner && `@${item.owner.replace(/^@/, '')}`, item.since].filter(Boolean).join(', '))}</div>
     <div class="m s">${item.views ? `${esc(item.views)} просмотров<br>` : ''}${item.likes ? `${esc(item.likes)} лайков` : ''}${item.comments ? `, ${esc(item.comments)} комм.` : ''}</div>
     <div class="row"><button class="b r low" ${go('watch-trend', { i })}>Смотреть</button><button class="b low" ${trends.reading ? 'disabled' : ''} ${go('study', { link: item.link })}>Разбор</button></div></div></div>`).join('');
-  if (trends.summary) html += `<div class="k"><div class="t">Что общего у этих роликов</div><div class="pre s">${esc(trends.summary)}</div></div>`;
   return html;
 }
 
@@ -310,12 +309,28 @@ function drawChat() {
   if (!state.project) return '<div class="k">Откройте проект на Mac или сделайте новый из разбора тренда. Тогда здесь будет тот же чат, что в программе.</div>';
   let html = '';
   if (chat.signedOut) html += '<div class="need"><div class="row w"><span class="t">Нужны вы на Mac</span></div><div>Claude просит войти в аккаунт. Это делается только на Mac: Настройки, Аккаунты.</div></div>';
+  if (chat.skills && chat.skills.length) html += `<div class="m s">Скиллы в этом чате: ${esc(chat.skills.join(', '))}</div>`;
   if (chat.sheet) html += `<details class="k"><summary class="t">Что уже готово в этом шаге</summary><div class="pre s">${esc(chat.sheet)}</div></details>`;
   if (!chat.said.length) html += '<div class="k m">На этом шаге разговора ещё не было. Напишите Claude, что нужно.</div>';
-  html += chat.said.map((said) => `<div class="say ${said.mine ? 'mine' : ''} ${said.trouble ? 'bad' : ''}">${said.mine ? '' : `<div class="who">${said.trouble ? 'Не получилось' : 'Claude'}</div>`}<div class="pre">${esc(said.text)}</div>${said.changes.map((change) => drawChange(said, change)).join('')}</div>`).join('');
+  html += chat.said.map(drawSaid).join('');
   html += chat.cards.map((card) => drawCard(card, chat)).join('');
   if (chat.thinking) html += `<div class="say"><div class="who">Claude</div>${chat.live ? `<div class="pre">${esc(chat.live)}</div>` : ''}<div class="m s">${esc(chat.doing || 'Думает…')}</div><div class="row" style="margin-top:8px"><button class="b low fit" ${go('do', { do: 'stop-asking' })}>Остановить</button></div></div>`;
   return html;
+}
+
+// A heading, a list and a word in bold, as Claude writes them.
+function rich(text) {
+  return esc(text).split('\n').filter((line) => !/^\s*([-*_]\s*){3,}$/.test(line)).map((line) => line
+    .replace(/^\s*#+\s*(.*)$/, (_, name) => `<b>${name.replace(/\*\*/g, '')}</b>`)
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^(\s*)[-*] /, '$1• ')).join('\n');
+}
+
+function drawSaid(said) {
+  const time = said.time ? `<span class="m">${esc(said.time)}</span>` : '';
+  const text = said.mine || said.trouble ? esc(said.text) : rich(said.text);
+  const body = said.brief ? `<details><summary><b>${esc(said.brief)}</b>${said.note ? `<div class="m s">${esc(said.note)}</div>` : ''}<div class="s l">Показать</div></summary><div class="pre s">${text}</div></details>` : `<div class="pre">${text}</div>`;
+  const name = said.trouble ? 'Не получилось' : said.mine ? 'Вы' : '<i class="ai"></i>Claude';
+  return `<div class="from ${said.mine ? 'mine' : ''}">${name} ${time}</div><div class="say ${said.mine ? 'mine' : ''} ${said.trouble ? 'bad' : ''}">${body}${said.changes.map((change) => drawChange(said, change)).join('')}</div>`;
 }
 
 function drawChange(said, change) {
@@ -325,20 +340,29 @@ function drawChange(said, change) {
     `<div class="row s"><span class="g grow">Применено</span>${change.undoes ? `<button class="b low fit" ${way('undo')}>Вернуть</button>` : ''}</div>`,
     '<div class="s m">Оставлено как было</div>',
   ][change.state] || `<div class="s w">${esc(change.why)}</div>`;
+  if (change.skill) {
+    const ends = [
+      `<button class="b r low wide" ${way('apply')}>Принять</button><div class="row" style="margin-top:8px"><button class="b low tight" ${way('leave')}>Отклонить</button><button class="b low tight" ${state.chat.thinking ? 'disabled' : ''} ${way('anew')}>Переделать</button></div>`,
+      `<div class="row s"><span class="g grow">Скилл изменён</span><button class="b low fit" ${way('undo')}>Вернуть</button></div>`,
+      '<div class="s m">Отклонено, скилл не изменён</div>',
+    ][change.state] || `<div class="s w">${esc(change.why)}</div>`;
+    return `<div class="change"><div class="s"><b>Изменение в скилле «${esc(change.skill)}»</b>${change.section ? `<br><span class="m">${esc(change.section)}</span>` : ''}</div>
+      ${change.old ? `<div class="m s">Было</div><div class="was pre s">${esc(change.old)}</div>` : ''}<div class="m s">${change.old ? 'Станет' : 'Добавится'}</div><div class="will pre s">${esc(change.new)}</div><div style="margin-top:8px">${ends}</div></div>`;
+  }
   return `<div class="change"><div class="s pre">${esc(change.text)}</div><div style="margin-top:8px">${end}</div></div>`;
 }
 
 function drawCard(card, chat) {
   const open = card.state === 0 || card.state === 3;
   const voice = chat.view === 3;
-  return `<div class="k"><div class="row"><span class="t grow">${esc(card.name)}</span><span class="s ${['m', 'l', 'g', 'w'][card.state]}">${card.seconds ? `${card.seconds} с, ` : ''}${CARD[card.state]}</span></div>
+  return `<div class="k"><div class="row"><span class="t grow">${esc(card.name)}</span><span class="s ${['m', 'l', 'g', 'w'][card.state]}">${card.seconds ? `${card.seconds} с, ` : ''}${card.taken ? 'принято' : CARD[card.state]}</span></div>
     ${card.why ? `<div class="s w">${esc(card.why)}</div>` : ''}
     <div class="s clamp" style="-webkit-line-clamp:4">${esc(card.text)}</div>
     ${card.files.length && chat.view !== 4 && !voice ? `<div class="pics">${card.files.map((file, i) => `<button class="${i === card.chosen ? 'on' : ''}" aria-label="Картинка ${i + 1}" ${go('do', { do: 'picture', id: card.id, index: i })}><img alt="" loading="lazy" src="/file/${esc(file)}"></button>`).join('')}</div>` : ''}
     ${card.files.length && voice ? `<audio controls preload="none" style="width:100%" src="/file/${esc(card.files[card.chosen] || card.files[0])}"></audio>` : ''}
     ${open ? `<div class="s ${card.cost ? 'w' : 'm'}">${card.cost ? `Платно: ${esc(card.cost)}. Перед отправкой спрошу ещё раз.` : 'Бесплатно'}</div>
       <div class="row"><button class="b low" ${go('edit', { id: card.id })}>Изменить</button><button class="b r low" ${go('do', { do: 'approve', id: card.id })}>${voice ? 'Озвучить' : 'Сгенерировать'}</button></div>`
-    : card.state === 1 ? '<div class="pb"><i></i></div>' : ''}</div>`;
+    : card.state === 1 ? '<div class="pb"><i></i></div>' : card.taken || !card.files.length ? '' : `<button class="b r low wide" ${go('do', { do: 'keep', id: card.id, file: card.files[card.chosen] })}>Принять</button>`}</div>`;
 }
 
 function drawStepFoot() {

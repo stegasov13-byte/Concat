@@ -1,0 +1,40 @@
+name: Tarvelo Studio
+
+# This copy: each push to its branch builds the Intel Mac bundle and puts it
+# on the Releases page, from where the program updates itself. One version is
+# published once; a push that did not raise the version in src/Cargo.toml
+# publishes nothing.
+on:
+  push:
+    branches: [happy-one]
+
+jobs:
+  app:
+    uses: ./.github/workflows/build-app.yml
+
+  publish:
+    name: Publish
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the bundle
+        run: gh run download "$GITHUB_RUN_ID" -n Tarvelo-Studio-macos-x86_64 -D bundle
+      - name: Release it
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' src/Cargo.toml | head -1)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::warning::v$version is already out: raise the version in src/Cargo.toml"
+            exit 0
+          fi
+          dmg="bundle/Tarvelo-Studio-$version-macos-x86_64.dmg"
+          python3 scripts/ci/own-release.py "$version" "$GITHUB_REPOSITORY" "$dmg" about
+          gh release create "v$version" "$dmg" about/manifest.json --latest \
+            --target "$GITHUB_SHA" --title "Tarvelo Studio $version" --notes-file about/notes.md

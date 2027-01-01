@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Button, Progress } from "../primitives/modal.slint";
+
+// A newer version: the button for it in the strip, and the card under it.
+
+export enum UpdateStage { offered, fetching, replacing, failed }
+
+export global Update {
+    in-out property <bool> offered;
+    in-out property <bool> open;
+    in property <string> about;
+    in property <[string]> notes;
+    in property <UpdateStage> stage;
+    /// How much of it has come, 0..1.
+    in property <float> share;
+    /// What the person is to know, under the buttons' text.
+    in property <string> said;
+    callback install();
+}
+
+export component UpdatePill inherits Rectangle {
+    width: text.preferred-width + 24px;
+    height: 26px;
+    border-radius: 13px;
+    background: touch.has-hover ? Theme.accent-hover : Theme.accent;
+    accessible-role: button;
+    accessible-label: text.text;
+    accessible-action-default => { touch.clicked(); }
+
+    text := Text {
+        text: I18n.t("update.button");
+        color: Theme.on-accent;
+        font-size: Theme.fs;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Update.open = !Update.open; }
+    }
+}
+
+export component UpdateCard inherits Rectangle {
+    property <bool> busy: Update.stage == UpdateStage.fetching
+        || Update.stage == UpdateStage.replacing;
+
+    width: 350px;
+    height: body.preferred-height;
+    border-radius: 16px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000080;
+
+    // Nothing behind the card is pressed through it.
+    TouchArea { }
+
+    body := VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: I18n.t("update.title");
+                color: Theme.fg;
+                font-size: Theme.fs-lg;
+                font-weight: 700;
+            }
+            Text {
+                text: Update.about;
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+        }
+        if Update.notes.length > 0: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: I18n.t("update.new");
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 700;
+            }
+            for note in Update.notes: Text {
+                text: "• " + note;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+        }
+        Text {
+            text: Update.said != "" ? Update.said
+                : Update.stage == UpdateStage.fetching
+                    ? I18n.t1("update.fetching", Math.round(Update.share * 100))
+                : Update.stage == UpdateStage.replacing ? I18n.t("update.replacing")
+                : I18n.t("update.stays");
+            color: Update.said != "" ? Theme.warn : Theme.fg-muted;
+            font-size: Theme.fs;
+            wrap: word-wrap;
+        }
+        if root.busy: Progress {
+            value: Update.stage == UpdateStage.replacing ? 1 : Update.share;
+            live: true;
+        }
+        if !root.busy: HorizontalLayout {
+            spacing: 8px;
+            Button {
+                horizontal-stretch: 1;
+                block: true;
+                large: true;
+                primary: true;
+                label: Update.stage == UpdateStage.failed
+                    ? I18n.t("update.again") : I18n.t("update.install");
+                clicked => { Update.install(); }
+            }
+            Button {
+                large: true;
+                label: I18n.t("update.later");
+                clicked => { Update.open = false; }
+            }
+        }
+    }
+}

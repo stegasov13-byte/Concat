@@ -1830,7 +1830,31 @@ impl Studio {
                 .into_iter()
                 .map(|recent| {
                     let project = &recent.info;
+                    let folder = std::path::Path::new(&project.path);
+                    // Their chats are only to be seen on the launch screen
+                    // and beside a film's.
+                    let said = if self.on_start || self.make.open {
+                        self.make.glimpse_of(folder)
+                    } else {
+                        Default::default()
+                    };
+                    let edited = recent.edited_at.unwrap_or(project.opened_at) / 1000;
                     RecentProjectData {
+                        time: crate::panes::make::moment(if said.at == 0 {
+                            edited
+                        } else {
+                            said.at
+                        })
+                        .into(),
+                        last: if said.mine {
+                            tf("talk.lastMine", &[&said.last])
+                        } else {
+                            said.last
+                        }
+                        .into(),
+                        unread: said.unread,
+                        writing: self.make.writing_in(folder),
+                        current: self.make.is_open(folder),
                         path: project.path.as_str().into(),
                         name: project.name.as_str().into(),
                         frame: format!("{} × {}", project.width, project.height).into(),
@@ -1838,14 +1862,9 @@ impl Studio {
                         // person means by recent; when it was last opened
                         // where the file keeps no time.
                         when: when_phrase(recent.edited_at.unwrap_or(project.opened_at)).into(),
-                        step: self
-                            .on_start
-                            .then(|| {
-                                crate::panes::make::MakePane::step_of(std::path::Path::new(
-                                    &project.path,
-                                ))
-                            })
-                            .flatten()
+                        step: said
+                            .step
+                            .map(crate::panes::make::step_name)
                             .unwrap_or_default()
                             .into(),
                         length: self

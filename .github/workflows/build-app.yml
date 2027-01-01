@@ -49,9 +49,7 @@ name: Build app
 # the export run included, without a tag or a release. Its bundles stay
 # artifacts of the run; nothing is published.
 on:
-  # This copy: each push to its branch builds the Intel Mac bundle.
-  push:
-    branches: [happy-one]
+  # This copy: tarvelo.yml calls it for each push to happy-one.
   workflow_dispatch:
     inputs:
       ref:

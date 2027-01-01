@@ -28,7 +28,7 @@ use concat_host::lumean::{self, Voice, VoiceError, Voices};
 use concat_host::queue::{Job, Queue, Report, State};
 use concat_host::scene::{self, IMAGES, Kind, Piece, SOUNDS, Scene, SceneError};
 use concat_host::skills::{Personal, Skills};
-use concat_host::steps::{Card, Said, Step, Steps};
+use concat_host::steps::{Brief, Card, Said, Step, Steps};
 use concat_host::{dirs::AppDirs, flow, notice};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -46,11 +46,13 @@ mod accounts;
 mod cards;
 mod chat;
 mod ear;
+mod listen;
 mod out;
 mod phone;
 mod radar;
 mod shelf;
 mod show;
+mod talk;
 mod watch;
 
 use accounts::Signing;
@@ -62,6 +64,9 @@ pub use phone::listener;
 use radar::{Radar, Reading};
 use shelf::{Looked, Shown};
 use show::Lists;
+pub use show::step_name;
+use talk::Away;
+pub use talk::moment;
 
 /// The pages of the settings that are this card's.
 pub const ACCOUNTS_PAGE: i32 = 6;
@@ -81,11 +86,13 @@ pub enum MakeMsg {
     /// The person's phone asks for something, and waits for what came of
     /// it.
     Phone(serde_json::Value, std::sync::mpsc::Sender<phone::Done>),
+    /// The voice of a card is over.
+    Hush(u64),
     /// The scene of the scene card, onto the queue.
     AddScene,
     /// The project made for an idea is open: the idea is the first thing
     /// said in it.
-    Begin(String, Vec<PathBuf>),
+    Begin(String, Vec<PathBuf>, Option<Brief>),
 
     /// Pictures to go with the next question.
     Attached(Vec<PathBuf>),
@@ -159,8 +166,6 @@ pub enum MakeMsg {
     /// How far the clip that is taken apart is, and what came of it.
     ClipStage(concat_host::breakdown::Stage),
     ClipTaken(Box<radar::Taken>),
-    /// The clips of the week with why they do well, and what they share.
-    TrendsStudied(Result<(Vec<concat_host::trends::Clip>, concat_host::trends::Study), EyesError>),
 }
 
 /// What is chosen for pictures, or for clips.
@@ -205,9 +210,27 @@ pub struct MakePane {
     attached: Vec<PathBuf>,
     /// The pictures of the question that is out.
     asked_with: Vec<PathBuf>,
-    /// Which question is out.
+    /// Which question is out, and the number of the newest there was.
     run: u64,
+    runs: u64,
     thinking: Option<Arc<AtomicBool>>,
+    since: Option<std::time::Instant>,
+    /// The questions of chats that are not on screen; one of them is being
+    /// answered now.
+    away: Vec<Away>,
+    aside: bool,
+    /// What was typed into them and not sent.
+    drafts: HashMap<PathBuf, String>,
+    /// The project open last.
+    last: Option<PathBuf>,
+    /// Where the chats are that belong to no film, the one shown, and
+    /// whether the launch screen shows them.
+    talks: PathBuf,
+    talk: Option<PathBuf>,
+    talking: bool,
+    /// The list of skills for the chat is open, and what is looked for.
+    picking: bool,
+    skill_query: String,
     /// What Claude has answered so far.
     live: String,
     signed_out: bool,
@@ -230,6 +253,10 @@ pub struct MakePane {
     /// Asked about before it goes out.
     confirm: Option<Confirm>,
     thumbs: RefCell<HashMap<PathBuf, slint::Image>>,
+    /// What is seen of voices and clips, and the voice that is played.
+    wides: RefCell<HashMap<PathBuf, slint::Image>>,
+    arts: RefCell<HashMap<PathBuf, listen::Art>>,
+    listened: Option<listen::Listened>,
 
     photo: Choice,
     /// As the card needs it, then the network's own.
@@ -460,17 +487,26 @@ impl MakePane {
         let personal = Personal::open(&dirs.config);
         personal.take_effect();
         let skills = Skills::open(&dirs.data);
-        // The first time, the ones the Claude app has are taken over.
-        if skills.names().is_empty() {
+        // The first time, the ones the Claude app has are taken over; later
+        // it is only asked what they are for.
+        {
             let skills = skills.clone();
-            start(move || match skills.fetch(false) {
-                Ok(count) => log::info!("make: {count} skills came from the Claude app"),
-                Err(error) => log::warn!("make: the skills were not read: {error}"),
+            start(move || {
+                let found = if skills.names().is_empty() {
+                    skills.fetch(false)
+                } else {
+                    skills.learn()
+                };
+                match found {
+                    Ok(found) => log::info!("make: {} skills are the Claude app's", found.came),
+                    Err(error) => log::warn!("make: the skills were not read: {error}"),
+                }
             });
         }
         MakePane {
             queue: Some(Arc::new(Queue::open(&dirs.data.join("generate")))),
             config: dirs.config.clone(),
+            talks: dirs.data.join("chats"),
             has_key: lumean::key(&dirs.config).is_some(),
             personal,
             skills: Some(skills),
@@ -488,24 +524,20 @@ impl MakePane {
 
     /// Another project is open, or none.
     pub fn project_changed(&mut self, project: Option<PathBuf>) {
-        for cancel in [self.thinking.take(), self.quoting.take()]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(cancel) = self.quoting.take() {
             cancel.store(true, Ordering::Relaxed);
         }
-        self.run += 1;
-        self.preparing = false;
-        self.live.clear();
+        self.leave_chat();
         self.editing = None;
         self.confirm = None;
-        self.edits = None;
-        self.attached.clear();
         self.radar.open = false;
         self.flow_card = None;
         self.looked = None;
         self.shown = None;
         self.thumbs.borrow_mut().clear();
+        self.wides.borrow_mut().clear();
+        self.arts.borrow_mut().clear();
+        self.hush();
         self.steps = Steps::default();
         self.view = 0;
         if let Some(folder) = &project {
@@ -523,40 +555,30 @@ impl MakePane {
             }
             self.view = self.steps.current() as usize;
             self.clip.model = self.network();
+            // Whoever talked to Claude here goes on with that.
+            self.open = !self.steps.chat.is_empty();
+            self.last = project.clone();
             // What was made while it was closed goes in once it is whole.
             tell(MakeMsg::Settle);
         }
         self.project = project;
-    }
-
-    /// The step the project in `folder` is at, by its name.
-    pub fn step_of(folder: &Path) -> Option<String> {
-        type Seen = HashMap<PathBuf, (std::time::SystemTime, Option<Step>)>;
-        thread_local! {
-            // The launch screen asks at every key; the file is read when
-            // it is another one.
-            static SEEN: RefCell<Seen> = RefCell::default();
+        if self.project.is_some() {
+            self.return_to_chat();
+        } else {
+            self.open = false;
+            self.resume_talk();
         }
-        let written = std::fs::metadata(folder.join("tarvelo.json"))
-            .and_then(|file| file.modified())
-            .ok()?;
-        let step = SEEN.with_borrow_mut(|seen| {
-            let held = seen.entry(folder.to_owned()).or_insert((written, None));
-            if held.0 != written || held.1.is_none() {
-                *held = (
-                    written,
-                    Steps::open(folder).ok().map(|steps| steps.current()),
-                );
-            }
-            held.1
-        })?;
-        Some(show::step_name(step))
     }
 
     fn save(&self, studio: &mut Studio) {
-        if let Some(folder) = &self.project
-            && let Err(error) = self.steps.save(folder)
+        let Some(folder) = self.place() else { return };
+        // A chat that belongs to no film has its folder from when something
+        // is said in it.
+        if self.free()
+            && let Err(error) = std::fs::create_dir_all(folder)
         {
+            studio.notify(&tf("scene.fileFailed", &[&error]), true);
+        } else if let Err(error) = self.steps.save(folder) {
             studio.notify(&tf("scene.fileFailed", &[&error]), true);
         }
     }
@@ -571,7 +593,11 @@ impl MakePane {
         if said.is_empty() {
             return;
         }
-        if !self.open || self.project.is_none() {
+        let seen = match &self.project {
+            Some(_) => self.open,
+            None => self.talking && self.talk.is_some(),
+        };
+        if !seen && !self.aside {
             studio.notify(&said, true);
             return;
         }
@@ -582,7 +608,7 @@ impl MakePane {
             .last()
             .is_none_or(|last| !last.trouble || last.text != said)
         {
-            self.steps.chat.push(Said {
+            self.steps.say(Said {
                 text: said,
                 step: self.view,
                 trouble: true,
@@ -599,6 +625,7 @@ impl MakePane {
             MakeMsg::Open => self.open = true,
             MakeMsg::Close => {
                 self.open = false;
+                self.hush();
                 self.looked = None;
                 self.shown = None;
             }
@@ -609,23 +636,30 @@ impl MakePane {
                 let done = crate::i18n::in_language("ru", || self.phone_act(&order, studio));
                 let _ = answer.send(done);
             }
+            MakeMsg::Hush(card) => self.hushed(card),
             MakeMsg::AddScene => self.add_scene(studio),
-            MakeMsg::Begin(idea, pictures) => {
+            MakeMsg::Begin(idea, pictures, brief) => {
                 self.open = true;
                 self.view = 0;
                 self.attached = pictures;
-                self.ask(idea, studio);
+                self.ask_with(idea, brief, studio);
             }
 
             MakeMsg::Attached(files) => self.attached.extend(files),
             MakeMsg::Live(run, text) => {
-                if run == self.run && self.thinking.is_some() {
+                if run != self.run {
+                    self.live_away(run, text);
+                } else if self.thinking.is_some() {
                     self.live = text;
                 }
             }
             MakeMsg::Answered { run, step, answer } => {
                 if run == self.run {
                     self.answered(step, answer, studio);
+                } else {
+                    self.beside(run, studio, |pane, studio| {
+                        pane.answered(step, answer, studio);
+                    });
                 }
             }
             MakeMsg::Prepared {
@@ -636,6 +670,10 @@ impl MakePane {
             } => {
                 if run == self.run {
                     self.prepared(step, only, found, studio);
+                } else {
+                    self.beside(run, studio, |pane, studio| {
+                        pane.prepared(step, only, found, studio);
+                    });
                 }
             }
             MakeMsg::CardFile(id, path) => self.own_file(id, &path, studio),
@@ -763,7 +801,6 @@ impl MakePane {
             MakeMsg::TrendsRead(reserved, brought) => self.trends_read(reserved, brought, studio),
             MakeMsg::ClipStage(stage) => self.clip_stage(stage),
             MakeMsg::ClipTaken(found) => self.clip_taken(*found, studio),
-            MakeMsg::TrendsStudied(found) => self.trends_studied(found, studio),
             MakeMsg::ChannelNow(name) => self.channel_now(name),
             MakeMsg::ChannelsRead(reserved, out) => self.channels_read(reserved, out, studio),
             MakeMsg::ChannelsStudied(found) => self.channels_studied(found, studio),
@@ -792,7 +829,10 @@ impl MakePane {
                     cancel.store(true, Ordering::Relaxed);
                 }
             }
-            MakeAct::ChangeApply | MakeAct::ChangeUndo | MakeAct::ChangeLeave => {
+            MakeAct::ChangeApply
+            | MakeAct::ChangeUndo
+            | MakeAct::ChangeLeave
+            | MakeAct::ChangeAnew => {
                 self.press_change(act, at / 100, at % 100, studio);
             }
             MakeAct::Attach => crate::host::pick_files_then(
@@ -823,7 +863,20 @@ impl MakePane {
             | MakeAct::CardRemedy
             | MakeAct::CardKeep
             | MakeAct::CardShelf
+            | MakeAct::CardTake
             | MakeAct::CardPlay => self.press_card(act, row, studio),
+
+            MakeAct::TalkShow
+            | MakeAct::TalkLeave
+            | MakeAct::TalkNew
+            | MakeAct::TalkOpen
+            | MakeAct::BackToFilm
+            | MakeAct::SkillsPick
+            | MakeAct::SkillTick
+            | MakeAct::SkillDrop
+            | MakeAct::SkillsClear
+            | MakeAct::SkillWhole
+            | MakeAct::SkillBack => self.press_talk(act, at, studio),
 
             MakeAct::Captions => {
                 self.open = false;
@@ -886,6 +939,7 @@ impl MakePane {
             | MakeAct::ChangeKey
             | MakeAct::ReadVoices
             | MakeAct::FetchSkills
+            | MakeAct::FetchSkill
             | MakeAct::ShowSkills
             | MakeAct::SaveSkill
             | MakeAct::RemoveSkill
@@ -916,7 +970,6 @@ impl MakePane {
             | MakeAct::TrendsStop
             | MakeAct::TrendsShow
             | MakeAct::TrendsRepeat
-            | MakeAct::TrendsStudy
             | MakeAct::TrendsTable
             | MakeAct::WatchClose
             | MakeAct::WatchToggle
@@ -945,7 +998,7 @@ impl MakePane {
                 // while the card is speaking.
                 on_ui(move |studio, _, _| {
                     studio.handle(Msg::Start(crate::panes::start::StartMsg::Film(
-                        idea, pictures,
+                        idea, pictures, None,
                     )));
                 });
             }
@@ -1027,6 +1080,7 @@ impl MakePane {
                 self.keep_personal(studio);
             }
             MakeField::SkillText => self.skill_text = text,
+            MakeField::SkillQuery => self.skill_query = text,
             MakeField::Channel | MakeField::TrendsKey | MakeField::TrendsLimit => {
                 self.radar_edited(field, text, studio)
             }

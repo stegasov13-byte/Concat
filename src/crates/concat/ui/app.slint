@@ -70,7 +70,7 @@ import {
     MakeSaidRow,
     MakeShelfRow,
 } from "dialogs/make-parts.slint";
-import { MakeDialog } from "dialogs/make.slint";
+import { Listen, MakeDialog } from "dialogs/make.slint";
 import { PhoneAct, PhoneData, PhoneRow } from "dialogs/phone.slint";
 import { Watch, WatchPage } from "dialogs/watch.slint";
 import { BreakdownPage } from "dialogs/breakdown.slint";
@@ -79,12 +79,14 @@ import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
+import { Update, UpdateCard, UpdateStage } from "dialogs/update.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { Editor } from "editor.slint";
 import { PaneKind, Panes } from "workspace/pane-switcher.slint";
 import {
     ChipOption,
+    HomeAt,
     NewProjectDialog,
     RecentProjectData,
     StartData,
@@ -139,6 +141,8 @@ import {
 import { SpeedRamp } from "inspector/speed-ramp.slint";
 
 export {
+    Update,
+    UpdateStage,
     Curves,
     Fmt,
     Focus,
@@ -213,6 +217,7 @@ export {
     SpeechSheetData,
     Speech,
     Watch,
+    Listen,
     VoiceoverData,
     SoundCardData,
     Sounds,
@@ -862,6 +867,9 @@ export component App inherits Window {
                 home => {
                     if (!root.on-start) { root.go-home(); }
                 }
+                back: root.make.back;
+                back-writing: root.make.back-writing;
+                return-back => { root.make-press(MakeAct.back-to-film, 0); }
                 go(place) => { root.go-to-place(place); }
                 open-settings => { root.open-settings(); }
                 add-pane(kind) => { Editor.dock-add(kind); }
@@ -994,7 +1002,18 @@ export component App inherits Window {
             width: root.width;
             height: root.height - root.page-top;
             data: root.make;
+            projects: root.recents;
 
+            open-project(path) => { root.start-open-recent(path); }
+            new-project => { root.start-compose(); }
+            leave(page) => {
+                if (page < 2) {
+                    HomeAt.accounts = page == 1;
+                    root.make-press(MakeAct.talk-leave, 0);
+                }
+                if (page == 2) { root.make-press(MakeAct.talk-show, 0); }
+                root.go-home();
+            }
             closed => { root.make-closed(); }
             press(act, row) => {
                 if (act == MakeAct.open-scene) { root.front-tool = "scene"; }
@@ -1324,6 +1343,16 @@ export component App inherits Window {
     // for. Only its card takes events, so covering the window costs the
     // window nothing; and it is under the tooltip layer so the card's own
     // close button can be named over it.
+    // A newer version, under its button in the strip.
+    if root.on-start && Update.offered && Update.open
+        && !(root.sheets-top > 0 && root.sheet-up): TouchArea {
+        clicked => { Update.open = false; }
+        UpdateCard {
+            x: Math.max(8px, parent.width - self.width - 40px);
+            y: Strip.height + root.safe-area-insets.top + 2px;
+        }
+    }
+
     ToastLayer {
         x: 0;
         y: 0;

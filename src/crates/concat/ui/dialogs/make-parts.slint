@@ -30,6 +30,7 @@ export enum MakeAct {
     change-key,
     read-voices,
     fetch-skills,
+    fetch-skill,
     show-skills,
     save-skill,
     remove-skill,
@@ -41,6 +42,7 @@ export enum MakeAct {
     card-keep,
     card-shelf,
     card-play,
+    card-take,
     card-approve,
     card-edit,
     card-leave,
@@ -51,6 +53,18 @@ export enum MakeAct {
     change-apply,
     change-leave,
     change-undo,
+    change-anew,
+    talk-show,
+    talk-leave,
+    talk-new,
+    talk-open,
+    back-to-film,
+    skills-pick,
+    skill-tick,
+    skill-drop,
+    skills-clear,
+    skill-whole,
+    skill-back,
     out-load,
     out-choose,
     out-publish,
@@ -98,7 +112,6 @@ export enum MakeAct {
     trends-stop,
     trends-show,
     trends-repeat,
-    trends-study,
     trends-table,
     watch-close,
     watch-toggle,
@@ -133,6 +146,7 @@ export enum MakeField {
     step-rule,
     skill-text,
     shelf-query,
+    skill-query,
     film-seconds,
     photo-limit,
     clip-limit,
@@ -179,10 +193,15 @@ export struct MakeSaidRow {
     at: int,
     mine: bool,
     trouble: bool,
-    /// What the step has come to is shown under it.
-    sheet: bool,
     text: string,
     rich: styled-text,
+    /// When it was said; empty when nobody knows.
+    time: string,
+    /// What a long text is shown as until it is unfolded; empty for the
+    /// others.
+    brief: string,
+    brief-note: string,
+    brief-shown: image,
 }
 
 /// Something Claude changed, or wants to.
@@ -194,6 +213,28 @@ export struct MakeChangeRow {
     state: int,
     why: string,
     undoes: bool,
+    /// The skill it changes, and the section; empty for anything else. What
+    /// was there, and what will be.
+    skill: string,
+    section: string,
+    old: string,
+    new: string,
+}
+
+/// A skill, what it is for, and whether the chat goes by it.
+export struct MakeSkillRow {
+    name: string,
+    note: string,
+    chosen: bool,
+}
+
+/// A chat that belongs to no film.
+export struct MakeTalkRow {
+    title: string,
+    when: string,
+    writing: bool,
+    unread: bool,
+    current: bool,
 }
 
 export struct MakeAccountRow {
@@ -231,6 +272,16 @@ export struct MakeCardRow {
     file: string,
     voice: int,
     editing: bool,
+    /// The person accepted what was made.
+    taken: bool,
+    /// Which of its files is taken, and whether there are others.
+    chosen: int,
+    many: bool,
+    /// Of a voice, how loud it is from its beginning to its end; of a clip,
+    /// or a picture, what it looks like; of a voice, how long it is.
+    bars: [float],
+    poster: image,
+    length: string,
 }
 
 /// A picture made for the card in the row `card`.
@@ -260,15 +311,12 @@ export struct MakeTrendRow {
     name: string,
     numbers: string,
     caption: string,
-    /// Why it does well; empty until Claude has said it.
-    why: string,
     shown: image,
     /// What the card on the launch screen says: whose it is, how long ago
-    /// it was published and on which day, what kind of clip it is, what
-    /// holds the viewer in a few words, and its numbers, short.
+    /// it was published and on which day, the first line of what was written
+    /// to it, and its numbers, short.
     owner: string,
     since: string,
-    kind: string,
     title: string,
     views: string,
     likes: string,
@@ -338,12 +386,37 @@ export struct MakeData {
 
     said: [MakeSaidRow],
     changes: [MakeChangeRow],
-    /// One of `said` has the step's sheet under it.
-    sheet-said: bool,
+    film-name: string,
+    /// How much of the step is accepted, there, and being made; and whether
+    /// all of it is accepted.
+    counts: string,
+    ready: bool,
     question: string,
     idea: string,
     attached: string,
     thinking: bool,
+    /// For how many seconds already.
+    thinking-for: int,
+
+    /// The skills chosen for the chat; the list to choose from, whether it
+    /// is open, what is looked for in it, and how many have no room.
+    chosen: [string],
+    skill-rows: [MakeSkillRow],
+    picking: bool,
+    skill-query: string,
+    skills-over: int,
+
+    /// A chat that belongs to no film is there, those there are, and the
+    /// skill it is about.
+    talk: bool,
+    talks: [MakeTalkRow],
+    about-skill: string,
+    skill-changed: bool,
+
+    /// The film that was left for the launch screen.
+    back: string,
+    back-writing: bool,
+
     /// What is going on, whether it can be stopped, and what has come.
     doing: string,
     stoppable: bool,
@@ -464,10 +537,6 @@ export struct MakeData {
     find-price: string,
     trends-found: string,
     trends: [MakeTrendRow],
-    /// What Claude makes of them; empty until it has.
-    trends-summary: string,
-    trends-works: string,
-    trends-ideas: string,
 
     /// One of the trends is watched, and which.
     watch-open: bool,

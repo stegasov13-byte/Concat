@@ -174,8 +174,8 @@ impl MakePane {
         });
         let id = only.map(|(id, _)| id);
         let made = self.made(step);
-        self.run += 1;
-        let (run, language) = (self.run, language());
+        let (run, language) = (self.next_run(), language());
+        self.since = Some(std::time::Instant::now());
         let cancel = Arc::new(AtomicBool::new(false));
         self.thinking = Some(Arc::clone(&cancel));
         self.preparing = true;
@@ -311,11 +311,24 @@ impl MakePane {
             MakeAct::CardKeep => self.keep_card(&card, studio),
             MakeAct::CardShelf => self.open_shelf(Some(card.id)),
             MakeAct::CardPlay => {
-                if let Some(file) = card.file()
-                    && let Err(error) = crate::platform::open_link(&file.to_string_lossy())
-                {
+                let Some(file) = card.file() else { return };
+                let spoken = card.step == Step::Voice as usize;
+                if spoken && self.listen(card.id, row, file) {
+                    return;
+                }
+                if let Err(error) = crate::platform::open_link(&file.to_string_lossy()) {
                     self.trouble(error, studio);
                 }
+            }
+            MakeAct::CardTake => {
+                if let Some(held) = self.steps.card(card.id) {
+                    held.kept = if held.taken() {
+                        None
+                    } else {
+                        held.file().cloned()
+                    };
+                }
+                self.save(studio);
             }
             MakeAct::CardApprove => {
                 self.approve(card.id);

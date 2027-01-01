@@ -3272,6 +3272,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         Shell::with(|_, app| platform::apply_ui_scale(app.window()));
     });
 
+    panes::update::start(&app);
+
     let result = app.run();
     drop(reader_sweep);
     if result.is_ok() {

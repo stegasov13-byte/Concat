@@ -1,0 +1,23 @@
+{
+  "ru": [
+    "Программа обновляется сама: по кнопке «Обновить программу»",
+    "Чат с Claude для любых задач, не только для фильма",
+    "Скиллы можно менять прямо в чате и подключать несколько сразу",
+    "«Старт» больше не закрывает чат: к нему можно вернуться",
+    "Проекты слева списком, как чаты"
+  ],
+  "de": [
+    "Das Programm aktualisiert sich selbst: über „Programm aktualisieren“",
+    "Chat mit Claude für jede Aufgabe, nicht nur für den Film",
+    "Skills direkt im Chat ändern und mehrere zugleich nutzen",
+    "„Start“ schließt den Chat nicht mehr: du kannst zurück",
+    "Projekte links als Liste, wie Chats"
+  ],
+  "en": [
+    "The program updates itself, with the button \"Update the program\"",
+    "A chat with Claude for any task, not only the film",
+    "Skills can be changed in the chat, and several used at once",
+    "Start no longer closes the chat: there is a way back to it",
+    "Projects in a list on the left, as chats"
+  ]
+}
