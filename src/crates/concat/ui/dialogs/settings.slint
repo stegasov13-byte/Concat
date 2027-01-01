@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
+import { PhoneAct, PhoneData, PhonePage } from "phone.slint";
 import { AccountsPage, ClaudePage } from "make-settings.slint";
 import { MakeAct, MakeData, MakeField, MakePick } from "make-parts.slint";
 import { I18n } from "../i18n.slint";
@@ -69,7 +70,7 @@ export struct ShortcutData {
 export struct SettingsData {
     open: bool,
     /// 0 General, 1 Appearance, 2 Transcriber, 3 Speech, 4 Remote, 5 About,
-    /// 7 Shortcuts
+    /// 6 Accounts, 7 Shortcuts, 8 Claude, 9 Phone
     tab: int,
     language: int,
     /// what the log records: 0 errors only, 1 warnings, 2 normal, 3
@@ -95,7 +96,7 @@ export struct SettingsData {
     gpu-switchable: bool,
     /// the magnetic timeline: deleting and trimming close the gap
     magnetic: bool,
-    /// where model downloads look first: automatic, Concat's mirror,
+    /// where model downloads look first: automatic, the mirror,
     /// hf-mirror.com, the original source, a custom URL
     download-source: int,
     /// the base URL of a custom source
@@ -672,7 +673,7 @@ export component SettingsDialog inherits Sheet {
     /// The playhead's colour, picked by hand in place of the palette's own.
     callback playhead-changed(colour: color);
     /// One of the accents for the playhead, as an index into
-    /// `Theme.accent-names`: 0, Lime, is the palette's own.
+    /// `Theme.accent-names`: 0, Turquoise, is the palette's own.
     callback playhead-chosen(index: int);
     /// The interface scale, as an index into the scales the row lists: 0
     /// follows the display's own.
@@ -722,9 +723,9 @@ export component SettingsDialog inherits Sheet {
     /// that only ever reached `I18n.t` through a variable would never be
     /// offered to a translator.
     property <[string]> accent-labels: [
-        I18n.t("settings.lime"), I18n.t("settings.sky"),
+        I18n.t("settings.turquoise"), I18n.t("settings.sky"),
         I18n.t("settings.violet"), I18n.t("settings.rose"), I18n.t("settings.amber"),
-        I18n.t("settings.mint"),
+        I18n.t("settings.lime"),
     ];
 
 
@@ -740,6 +741,7 @@ export component SettingsDialog inherits Sheet {
         {label: I18n.t("settings.general"), glyph: Glyph.settings, page: 0},
         {label: I18n.t("make.accounts"), glyph: Glyph.user, page: 6},
         {label: "Claude", glyph: Glyph.sparkle, page: 8},
+        {label: I18n.t("phone.title"), glyph: Glyph.lock, page: 9},
         {label: I18n.t("settings.appearance"), glyph: Glyph.sun, page: 1},
         {label: I18n.t("settings.shortcuts"), glyph: Glyph.keyboard, page: 7},
         {label: I18n.t("common.transcriber"), glyph: Glyph.waveform, page: 2},
@@ -759,6 +761,10 @@ export component SettingsDialog inherits Sheet {
     callback make-press(act: MakeAct, row: int);
     callback make-edited(field: MakeField, text: string);
     callback make-chose(pick: MakePick, index: int);
+
+    /// The remote control's page.
+    in property <PhoneData> phone;
+    callback phone-press(act: PhoneAct, row: int);
 
     /// The column of pages' width, as the hairline beside it was last left.
     /// In-out because it is dragged; what is drawn is `pages` below, which
@@ -1104,6 +1110,14 @@ export component SettingsDialog inherits Sheet {
             // through the struct would be a second copy to keep in step with
             // the first. The change still goes out as a callback, so Rust
             // stays the one place a remembered preference will be written.
+            if root.data.tab == 9: VerticalLayout {
+                padding-top: 10px;
+                PhonePage {
+                    data: root.phone;
+                    press(act, row) => { root.phone-press(act, row); }
+                }
+            }
+
             if root.data.tab == 1: VerticalLayout {
                 padding-top: 10px;
 
@@ -1231,7 +1245,7 @@ export component SettingsDialog inherits Sheet {
                 // found at a glance, whatever the clips under it are wearing.
                 // The same seven dots the accent has: the six on the list,
                 // each worn as the palette that is on has it - the first,
-                // Lime, is the palette's own playhead - and the seventh any
+                // Turquoise, is the palette's own playhead - and the seventh any
                 // colour at all, through the same picker, one colour under
                 // both palettes. Read off the Theme global for the same
                 // reason the accent is, and the hex is always shown: what the
