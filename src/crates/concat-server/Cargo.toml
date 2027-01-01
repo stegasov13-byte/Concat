@@ -14,6 +14,10 @@ serde = { version = "1", features = ["derive"] }
 # A token minted when none was given: 128 bits the operating system
 # hands out, so the server is never open to whoever reaches the socket.
 getrandom = "0.3"
+# The phone's page: a small HTTP server, and the fingerprints its keys are
+# kept as.
+tiny_http = { version = "0.12.2", default-features = false }
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
