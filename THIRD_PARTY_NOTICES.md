@@ -115,6 +115,15 @@ predominantly MIT/Apache-2.0/BSD licensed. The Skia renderer crate,
 `src/patches/README.md` and marked `Concat:` in the source.
 `cargo tree -p concat` gives the resolved set of any given build.
 
+## The phone remote
+
+The page for the phone is served by **tiny_http**
+(https://github.com/tiny-http/tiny-http, MIT or Apache-2.0, Copyright
+2014-2019 The tiny-http contributors) with **ascii**, **chunked_transfer** and **httpdate**,
+which it brings (each MIT or Apache-2.0). The code a phone reads is drawn with
+**qrcodegen** (https://github.com/nayuki/QR-Code-generator, MIT, Copyright
+Project Nayuki).
+
 ## Fonts
 
 The window and the title painter embed the interface's font into the binary
