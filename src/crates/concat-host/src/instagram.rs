@@ -264,6 +264,75 @@ pub fn fetch(reel: &Reel, folder: &Path) -> Result<PathBuf, String> {
     crate::dreamina::download(&reel.file, folder, &name, "mp4")
 }
 
+/// Where [`again`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Fetching the clip that is out there.
+    Fetching,
+    /// Making the new version of it.
+    Making,
+    /// Publishing the new version.
+    Publishing,
+}
+
+/// Why [`again`] came to nothing.
+#[derive(Debug)]
+pub enum AgainError {
+    /// The clip did not come; its address holds only for a while.
+    Fetch(String),
+    /// No new version came of it.
+    Make(String),
+    /// It was not published, or nobody can say.
+    Publish(EyesError),
+}
+
+/// Makes one new version of the person's own `reel` (see
+/// [`crate::unique`]) and publishes it on the account `id` under the same
+/// description. The same clip a second time gives the next version. What
+/// is fetched and made on the way, in `folder`, is gone again at the end.
+pub fn again(
+    id: &str,
+    reel: &Reel,
+    folder: &Path,
+    counter: PathBuf,
+    cancel: &AtomicBool,
+    stage: &dyn Fn(Stage),
+) -> Result<String, AgainError> {
+    stage(Stage::Fetching);
+    let original = fetch(reel, folder).map_err(AgainError::Fetch)?;
+    let batch = crate::unique::plan(&original, 1, counter, format!("instagram:{}", reel.id));
+    let gone = |path: &Path| {
+        if let Err(error) = std::fs::remove_file(path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("instagram: {}: {error}", path.display());
+        }
+    };
+    stage(Stage::Making);
+    let made = crate::unique::make(&original.to_string_lossy(), &batch, cancel, &mut |_| {})
+        .map_err(|halt| match halt {
+            concat_core::Halt::Failed(error) => error,
+            concat_core::Halt::Cancelled => String::new(),
+        })
+        .and_then(|()| {
+            let copy = batch.copies.first().ok_or_else(String::new)?;
+            let copy = PathBuf::from(&copy.output);
+            crate::dreamina::opens(&copy).map(|()| copy)
+        });
+    gone(&original);
+    let out = match made {
+        Ok(copy) => {
+            stage(Stage::Publishing);
+            publish(id, &copy, &reel.caption, 0.0, cancel).map_err(AgainError::Publish)
+        }
+        Err(error) => Err(AgainError::Make(error)),
+    };
+    for copy in &batch.copies {
+        gone(Path::new(&copy.output));
+    }
+    out
+}
+
 /// `reels` as a table that Excel opens: the text of a .csv file. `titles`
 /// are the columns' names.
 pub fn table(reels: &[Reel], titles: &[String]) -> String {
