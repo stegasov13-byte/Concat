@@ -4,7 +4,8 @@
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Glyph, Icon } from "icons.slint";
-import { HomePill, Places, Strip } from "primitives/nav.slint";
+import { HomePill, NavPill, Places, Strip } from "primitives/nav.slint";
+import { Update, UpdatePill } from "dialogs/update.slint";
 import { AddPaneButton, PaneKind } from "workspace/pane-switcher.slint";
 
 // The custom title bar.
@@ -161,6 +162,11 @@ export component TitleBar inherits Rectangle {
     in property <int> keyboard-token;
     callback open-settings();
     callback home();
+    /// The film left for the launch screen, and whether Claude is still
+    /// writing in it.
+    in property <string> back;
+    in property <bool> back-writing;
+    callback return-back();
     callback go(place: int);
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
@@ -221,6 +227,15 @@ export component TitleBar inherits Rectangle {
             HomePill {
                 current: root.minimal;
                 clicked => { root.home(); }
+            }
+        }
+        if !root.covered && root.minimal && root.back != "": VerticalLayout {
+            alignment: center;
+            NavPill {
+                glyph: Glyph.chevron-left;
+                label: I18n.t1("nav.backTo", root.back)
+                    + (root.back-writing ? " · " + I18n.t("talk.writing") : "");
+                clicked => { root.return-back(); }
             }
         }
 
@@ -292,7 +307,8 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        x: centre.x + centre.width + 12px;
+        // The places are not on the launch screen, and keep no room there.
+        x: (root.minimal ? left.width : centre.x + centre.width) + 12px;
         y: 0;
         width: Math.max(0px, parent.width - self.x);
         height: parent.height;
@@ -323,6 +339,11 @@ export component TitleBar inherits Rectangle {
             AddPaneButton {
                 added(kind) => { root.add-pane(kind); }
             }
+        }
+
+        if root.minimal && !root.covered && Update.offered: VerticalLayout {
+            alignment: center;
+            UpdatePill { }
         }
 
         // The one control that is on both screens, and the theme's sun and

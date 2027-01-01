@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 import { MakeAct, MakeData, MakeField, MakePick, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
+import { TalkPanel } from "dialogs/chat.slint";
 import { TrendsPage, TrendsPanel } from "dialogs/trends.slint";
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
@@ -91,6 +92,13 @@ export struct RecentProjectData {
     /// The step Claude and the person are at, by its name; empty for a
     /// project cut by hand.
     step: string,
+    /// Its chat: when something was said last, what, whether that was not
+    /// read yet, whether Claude is writing, and whether it is open.
+    time: string,
+    last: string,
+    unread: bool,
+    writing: bool,
+    current: bool,
     /// How long its timeline runs, "1:05"; empty until it has been read,
     /// or when there is nothing on it.
     length: string,
@@ -1046,15 +1054,24 @@ component ProjectLine inherits Pressable {
             }
             Text {
                 text: root.project.missing ? I18n.t("start.folderNotFound")
+                    : root.project.writing ? I18n.t("talk.writing")
                     : root.project.when
                 + (root.project.step == "" ? "" : " · " + root.project.step)
                 + (root.project.length == "" ? "" : " · " + root.project.length);
-                color: Theme.fg-dim;
+                color: root.project.writing && !root.project.missing ? Theme.accent : Theme.fg-dim;
                 font-size: Theme.fs-sm;
                 overflow: elide;
                 min-width: 0px;
             }
         }
+    }
+
+    if root.project.unread && !root.near: Rectangle {
+        x: root.width - 18px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.accent;
     }
 
     reveal := PosterAction {
@@ -1473,6 +1490,12 @@ component IdeaCard inherits VerticalLayout {
 // A column that stays put, with everything the person begins from: what is to
 // be made, the two things to look at beside it, and their projects. The rest
 // of the window is the week's trends, or the accounts.
+/// Which of its pages the launch screen shows.
+export global HomeAt {
+    /// The accounts, rather than the week's clips.
+    in-out property <bool> accounts;
+}
+
 component WideHome inherits Rectangle {
     in property <[RecentProjectData]> recents;
     in property <int> recents-total;
@@ -1497,7 +1520,7 @@ component WideHome inherits Rectangle {
     /// Between the panels, and between them and the window's edges.
     property <length> gutter: 12px;
     property <length> side-w: Math.max(264px, Math.min(340px, root.width * 0.25));
-    property <bool> on-accounts;
+    property <bool> on-accounts: HomeAt.accounts;
 
     VerticalLayout {
         x: root.gutter;
@@ -1529,14 +1552,26 @@ component WideHome inherits Rectangle {
                 SideLink {
                     height: 38px;
                     item: { name: "", glyph: Glyph.trending, external: false, title: I18n.t("trends.tabWeek") };
-                    chosen: !root.on-accounts;
-                    clicked => { root.on-accounts = false; }
+                    chosen: !root.on-accounts && !root.make.talk;
+                    clicked => {
+                        HomeAt.accounts = false;
+                        root.make-press(MakeAct.talk-leave, 0);
+                    }
                 }
                 SideLink {
                     height: 38px;
                     item: { name: "", glyph: Glyph.chart, external: false, title: I18n.t("trends.account") };
-                    chosen: root.on-accounts;
-                    clicked => { root.on-accounts = true; }
+                    chosen: root.on-accounts && !root.make.talk;
+                    clicked => {
+                        HomeAt.accounts = true;
+                        root.make-press(MakeAct.talk-leave, 0);
+                    }
+                }
+                SideLink {
+                    height: 38px;
+                    item: { name: "", glyph: Glyph.comment, external: false, title: I18n.t("talk.title") };
+                    chosen: root.make.talk;
+                    clicked => { root.make-press(MakeAct.talk-show, 0); }
                 }
             }
         }
@@ -1658,7 +1693,17 @@ component WideHome inherits Rectangle {
         }
     }
 
-    TrendsPanel {
+    if root.make.talk: TalkPanel {
+        x: root.gutter + root.side-w + root.gutter;
+        y: 4px;
+        width: root.width - self.x - root.gutter;
+        height: root.height - 4px - root.gutter;
+        data: root.make;
+        press(act, row) => { root.make-press(act, row); }
+        edited(field, text) => { root.make-edited(field, text); }
+    }
+
+    if !root.make.talk: TrendsPanel {
         x: root.gutter + root.side-w + root.gutter;
         y: 4px;
         width: root.width - self.x - root.gutter;
