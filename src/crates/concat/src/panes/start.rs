@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use concat_host::projects;
+use concat_host::steps::Brief;
 
 use crate::i18n::{t, tf};
 use crate::platform;
@@ -44,7 +45,7 @@ pub enum StartMsg {
     Create,
     /// Make a project for this idea of a film, with these pictures, and
     /// have Claude begin with it.
-    Film(String, Vec<PathBuf>),
+    Film(String, Vec<PathBuf>, Option<Brief>),
     /// Open a project that already exists, picked from disk.
     Open,
     /// The folder the Open picker answered with.
@@ -278,7 +279,7 @@ impl StartPane {
                 );
             }
             StartMsg::FolderChosen(folder) => self.location = folder,
-            StartMsg::Film(idea, pictures) => self.film(idea, pictures, studio),
+            StartMsg::Film(idea, pictures, brief) => self.film(idea, pictures, brief, studio),
             StartMsg::Create => self.create(studio),
             StartMsg::Open => self.open(),
             StartMsg::OpenChosen(folder) => Self::open_chosen(&folder, &self.location, studio),
@@ -429,7 +430,13 @@ impl StartPane {
 
     /// Makes a project named after `idea`, and hands the idea to the
     /// Create card in it.
-    fn film(&mut self, idea: String, pictures: Vec<PathBuf>, studio: &mut Studio) {
+    fn film(
+        &mut self,
+        idea: String,
+        pictures: Vec<PathBuf>,
+        brief: Option<Brief>,
+        studio: &mut Studio,
+    ) {
         let words: Vec<&str> = idea.split_whitespace().take(5).collect();
         let stem = projects::folder_name(words.join(" ").trim_end_matches(['.', ',', '!', '?']));
         let place = PathBuf::from(&self.location);
@@ -452,7 +459,7 @@ impl StartPane {
         }
         crate::host::on_ui(move |studio, _, _| {
             studio.handle(crate::panes::Msg::Make(crate::panes::make::MakeMsg::Begin(
-                idea, pictures,
+                idea, pictures, brief,
             )));
         });
     }

@@ -30,6 +30,7 @@ pub mod sounds;
 pub mod speech;
 pub mod start;
 pub mod timeline;
+pub mod update;
 pub mod voiceover;
 
 /// One thing that happened, to one pane.
