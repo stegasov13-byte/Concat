@@ -749,6 +749,34 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             .map(|language| SharedString::from(language.name.as_str()))
             .collect::<Vec<_>>(),
     ))));
+    {
+        // The same ones under the button in the strip: the three the texts
+        // are written in first, the others behind one more press.
+        const FIRST: [&str; 3] = ["ru", "de", "en"];
+        let rows: Vec<ui::LanguageRow> = shell
+            .studio
+            .borrow()
+            .languages
+            .iter()
+            .enumerate()
+            .map(|(at, language)| ui::LanguageRow {
+                code: language.code.as_str().into(),
+                name: language.name.as_str().into(),
+                at: at as i32,
+            })
+            .collect();
+        let first = FIRST
+            .iter()
+            .filter_map(|code| rows.iter().find(|row| row.code == *code).cloned())
+            .collect::<Vec<_>>();
+        let others = rows
+            .into_iter()
+            .filter(|row| !FIRST.contains(&row.code.as_str()))
+            .collect::<Vec<_>>();
+        let languages = app.global::<ui::Languages>();
+        languages.set_first(ModelRc::new(VecModel::from(first)));
+        languages.set_others(ModelRc::new(VecModel::from(others)));
+    }
 
     // The interface's words. Every `I18n.t` in the tree asks here by its
     // key; the answer is the active locale's line, else the English. See
