@@ -21,7 +21,7 @@
 //     mute/solo pair are `field` buttons inset into one. `field-active` is the
 //     rung that drops below the well, which is right — pressed is recessed.
 //
-//   - **The accents come down.** #cbf53f is a light on a dark ground. On a
+//   - **The accents come down.** #1fd8c6 is a light on a dark ground. On a
 //     near-white panel it is a highlighter: illegible as ink, and barely a
 //     shape as a fill. This takes each hue to where it can do both jobs —
 //     dark enough to read as text on the panel, dark enough for white to read
@@ -108,12 +108,12 @@ export global Light {
     //
     // The same order as `dark.slint` and as `accent-names` in theme.slint.
     out property <[Accent]> accents: [
-        { accent: #4d7c0f, hover: #3f680b, soft: #4d7c0f2e, on: #ffffff },   // lime
+        { accent: #0f7a6e, hover: #0c665c, soft: #0f7a6e2e, on: #ffffff },   // turquoise
         { accent: #1f66d1, hover: #1a55b0, soft: #1f66d12e, on: #ffffff },   // sky
         { accent: #7239e6, hover: #6030c8, soft: #7239e62e, on: #ffffff },   // violet
         { accent: #cf2468, hover: #b01d58, soft: #cf24682e, on: #ffffff },   // rose
         { accent: #b4530a, hover: #98450a, soft: #b4530a2e, on: #ffffff },   // amber
-        { accent: #0f7a6e, hover: #0c665c, soft: #0f7a6e2e, on: #ffffff },   // mint
+        { accent: #4d7c0f, hover: #3f680b, soft: #4d7c0f2e, on: #ffffff },   // lime
     ];
     out property <color> green: #248a3d;
     out property <color> on-green: #ffffff;
@@ -178,9 +178,9 @@ export global Light {
     /// the dark palette's 14% white is: the grid places a clip, it does not
     /// compete with one.
     out property <color> grid: #00000021;
-    // Lime, the palette's second accent, as a colour of its own; see the
+    // Turquoise, the brand's accent, as a colour of its own; see the
     // dark palette. Settings > Appearance can put any colour in its place.
-    out property <color> playhead: #4d7c0f;
+    out property <color> playhead: #0f7a6e;
     // Drawn on the audio clip's own light ground, so it is a *darker* wash of
     // the kind's hue — the dark palette's light one would vanish into it.
     out property <color> wave: #16703bb3;          // 0.7 alpha
