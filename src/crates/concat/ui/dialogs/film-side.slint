@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// What is at the left of a film: the way to the launch screen's pages, the
+// film's seven steps, and the other projects as the chats they are. In a
+// narrow window only their marks are left.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+import { Tip } from "../primitives/tooltip.slint";
+import { RecentProjectData } from "../start.slint";
+import { PaneScroll } from "../workspace/pane.slint";
+import { MakeAct, MakeData } from "make-parts.slint";
+
+component Panel inherits Rectangle {
+    border-radius: 18px;
+    background: Theme.launch-panel;
+    clip: true;
+}
+
+component Way inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> label;
+    in property <bool> rail;
+    callback clicked();
+    height: 36px;
+    border-radius: 9px;
+    background: over.has-hover ? Theme.launch-raised : Colors.transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    over := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Icon {
+        x: root.rail ? (parent.width - self.width) / 2 : 11px;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 15px;
+        tint: over.has-hover ? Theme.fg : Theme.fg-muted;
+    }
+    if !root.rail: Text {
+        x: 38px;
+        width: parent.width - 46px;
+        height: 100%;
+        text: root.label;
+        color: over.has-hover ? Theme.fg : Theme.fg-muted;
+        font-size: Theme.fs-lg;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.rail: Tip { text: root.label; active: over.has-hover; }
+}
+
+component StepLine inherits Rectangle {
+    in property <int> step;
+    in property <string> name;
+    in property <bool> rail;
+    /// It is looked at, it is accepted, it is the one to be finished next.
+    in property <bool> here;
+    in property <bool> through;
+    in property <bool> turn;
+    callback clicked();
+    height: 36px;
+    border-radius: 9px;
+    background: root.here ? Theme.accent-soft : over.has-hover ? Theme.launch-raised : Colors.transparent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+    over := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        x: root.rail ? (parent.width - self.width) / 2 : 11px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.here ? Theme.accent : Theme.launch-field;
+        Text {
+            text: root.rail && root.through ? "✓" : root.step + 1;
+            color: root.here ? Theme.on-accent : root.through || root.turn ? Theme.fg : Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            font-weight: 700;
+        }
+    }
+    if !root.rail: HorizontalLayout {
+        x: 42px;
+        width: parent.width - 52px;
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.name;
+            color: root.here || root.through || root.turn ? Theme.fg : Theme.fg-muted;
+            font-size: Theme.fs-lg;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+        }
+        if root.through: Text {
+            text: "✓";
+            color: Theme.accent;
+            font-size: Theme.fs-lg;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        if root.turn && !root.through: Text {
+            text: I18n.t("film.now");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+    }
+    if root.rail: Tip { text: root.name; active: over.has-hover; }
+}
+
+// A project as the chat it is.
+component ChatLine inherits Rectangle {
+    in property <RecentProjectData> project;
+    callback clicked();
+    height: 52px;
+    border-radius: 9px;
+    background: root.project.current ? Theme.launch-field
+        : over.has-hover ? Theme.launch-raised : Colors.transparent;
+    accessible-role: button;
+    accessible-label: root.project.name;
+    accessible-action-default => { root.clicked(); }
+    over := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.project.name;
+                color: root.project.missing ? Theme.fg-muted : Theme.fg;
+                font-size: Theme.fs-lg;
+                font-weight: 700;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Text {
+                text: root.project.time;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.project.missing ? I18n.t("start.folderNotFound")
+                    : root.project.writing ? I18n.t("talk.writing") : root.project.last;
+                color: root.project.writing ? Theme.accent : Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+                min-width: 0px;
+            }
+            if root.project.unread: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.accent;
+                }
+            }
+        }
+    }
+}
+
+export component FilmSide inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <[string]> names;
+    in property <[RecentProjectData]> projects;
+    in property <bool> rail;
+    callback press(act: MakeAct, row: int);
+    callback open-project(path: string);
+    callback new-project();
+    /// 0 the trends, 1 the accounts, 2 the chat that belongs to no film.
+    callback leave(page: int);
+    callback home();
+    spacing: 12px;
+
+    Panel {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            Way {
+                rail: root.rail;
+                glyph: Glyph.trending;
+                label: I18n.t("trends.tabWeek");
+                clicked => { root.leave(0); }
+            }
+            Way {
+                rail: root.rail;
+                glyph: Glyph.chart;
+                label: I18n.t("trends.account");
+                clicked => { root.leave(1); }
+            }
+            Way {
+                rail: root.rail;
+                glyph: Glyph.comment;
+                label: I18n.t("talk.title");
+                clicked => { root.leave(2); }
+            }
+        }
+    }
+    Panel {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 1px;
+            if !root.rail: HorizontalLayout {
+                height: 32px;
+                padding-left: 11px;
+                padding-right: 11px;
+                Text {
+                    text: root.data.film-name;
+                    color: Theme.fg;
+                    font-size: Theme.fs-lg;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+            }
+            for name[step] in root.names: StepLine {
+                rail: root.rail;
+                step: step;
+                name: name;
+                here: step == root.data.view;
+                through: step < root.data.accepted;
+                turn: step == root.data.step;
+                clicked => { root.press(MakeAct.view, step); }
+            }
+        }
+    }
+    if root.rail: Panel {
+        VerticalLayout {
+            padding: 8px;
+            Way {
+                rail: true;
+                glyph: Glyph.folder;
+                label: I18n.t("start.myProjects");
+                clicked => { root.home(); }
+            }
+        }
+    }
+    if root.rail: Rectangle { vertical-stretch: 1; }
+    if !root.rail: Panel {
+        vertical-stretch: 1;
+        min-height: 60px;
+        VerticalLayout {
+            padding: 8px;
+            padding-top: 12px;
+            spacing: 6px;
+            HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 4px;
+                spacing: 6px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("start.myProjects");
+                    color: Theme.fg;
+                    font-size: Theme.fs-lg;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+                Button {
+                    glyph: Glyph.plus;
+                    label: I18n.t("film.new");
+                    clicked => { root.new-project(); }
+                }
+            }
+            PaneScroll {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 2px;
+                    for project in root.projects: ChatLine {
+                        project: project;
+                        clicked => {
+                            if (!project.current) { root.open-project(project.path); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

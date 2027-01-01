@@ -3,14 +3,17 @@
 
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
-import { Glyph } from "../icons.slint";
+import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal } from "../primitives/modal.slint";
 import { BackPill } from "../primitives/nav.slint";
+import { RecentProjectData } from "../start.slint";
 import { PaneScroll } from "../workspace/pane.slint";
+import { ChatView } from "chat.slint";
+import { FilmSide } from "film-side.slint";
 import { SceneRow, SceneSegments, SceneSelect, Words } from "scene.slint";
 import {
-    Dictated, MakeAct, MakeCardRow, MakeData, MakeField, MakePick, MakeSaidRow, Mic, Moving, Row,
-    Spoken, Writing
+    Dictated, MakeAct, MakeCardRow, MakeData, MakeField, MakePick, Mic, Moving, Row,
+    Spoken
 } from "make-parts.slint";
 
 // What a picture or a clip may cost: free only, paid at once, or whichever
@@ -173,7 +176,91 @@ component ClipSettings inherits VerticalLayout {
     }
 }
 
-// A card Claude prepared: read, approve, or change it, at any time.
+// How the voice that is listened to goes on.
+export global Listen {
+    /// The row of its card; below nought nothing is listened to.
+    in property <int> card: -1;
+    in property <bool> playing;
+    in property <float> share;
+}
+
+// A long text, its beginning first.
+component Folded inherits VerticalLayout {
+    in property <string> text;
+    in property <length> most: 96px;
+    property <bool> whole;
+    property <bool> long: root.text.character-count > 300;
+    spacing: 4px;
+    if !root.long || root.whole: Words {
+        text: root.text;
+        color: Theme.fg;
+    }
+    if root.long && !root.whole: Words {
+        height: root.most;
+        text: root.text;
+        color: Theme.fg;
+        overflow: elide;
+    }
+    if root.long: Row {
+        Button {
+            label: root.whole ? I18n.t("talk.fold") : I18n.t("film.wholeText");
+            clicked => { root.whole = !root.whole; }
+        }
+    }
+}
+
+// A voice, to be listened to where it is.
+component Listening inherits HorizontalLayout {
+    in property <MakeCardRow> card;
+    callback play();
+    property <bool> mine: Listen.card == root.card.at;
+    property <float> share: root.mine ? Listen.share : 0;
+    spacing: 11px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: root.card.taken ? Theme.launch-field : Theme.accent;
+            accessible-role: button;
+            accessible-label: I18n.t("make.play");
+            accessible-action-default => { root.play(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: root.mine && Listen.playing ? Glyph.pause : Glyph.play;
+                size: 14px;
+                tint: root.card.taken ? Theme.fg : Theme.on-accent;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.play(); }
+            }
+        }
+    }
+    wave := Rectangle {
+        horizontal-stretch: 1;
+        min-width: 40px;
+        property <length> each: Math.min(6px, self.width / Math.max(1, root.card.bars.length));
+        for loud[at] in root.card.bars: Rectangle {
+            x: at * wave.each;
+            y: (parent.height - self.height) / 2;
+            width: wave.each * 0.55;
+            height: 3px + 25px * loud;
+            border-radius: self.width / 2;
+            background: at < root.share * root.card.bars.length ? Theme.accent : Theme.fg-dim;
+        }
+    }
+    Text {
+        text: root.card.length;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        vertical-alignment: center;
+    }
+}
+
+// A card Claude prepared: read, approve, accept, or change it, at any time.
 component CardView inherits Rectangle {
     in property <MakeData> data;
     in property <MakeCardRow> card;
@@ -182,76 +269,121 @@ component CardView inherits Rectangle {
     property <bool> spoken: root.data.view == 3;
     property <bool> moving: root.data.view == 4;
     property <bool> sure;
+    property <bool> more;
     callback press(act: MakeAct, row: int);
     callback edited(field: MakeField, text: string);
     callback chose(pick: MakePick, index: int);
 
-    background: Theme.raised;
-    border-radius: Theme.r;
+    background: Theme.launch-raised;
+    border-radius: 12px;
     border-width: 1px;
-    border-color: root.card.state == 3 ? Theme.danger-edge : Theme.line;
+    border-color: root.card.state == 3 ? Theme.danger-edge : Colors.transparent;
 
     VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
+        alignment: start;
+        padding: 11px;
+        spacing: 9px;
 
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: root.card.name;
-                color: Theme.fg;
-                font-size: Theme.fs;
-                font-weight: 600;
-                vertical-alignment: center;
+        if root.card.state == 2 && !root.spoken && root.card.poster.width > 0: seen := Rectangle {
+            height: Math.min(self.width * 0.67, 300px);
+            border-radius: 9px;
+            background: Theme.launch-well;
+            clip: true;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.card.poster;
+                image-fit: root.moving ? contain : cover;
             }
-            Text {
-                horizontal-stretch: 1;
-                text: root.moving ? root.card.seconds + " s" : root.card.kind;
-                color: Theme.fg-dim;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-                overflow: elide;
+            if root.moving: Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: Theme.scrim;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph: Glyph.play;
+                    size: 18px;
+                    tint: Theme.on-scrim;
+                }
             }
-            Text {
-                text: root.card.state == 1 ? I18n.t("make.making")
-                    : root.card.state == 2 ? I18n.t("make.done")
-                    : root.card.state == 3 ? I18n.t("make.failedShort") : "";
-                color: root.card.state == 2 ? Theme.green
-                    : root.card.state == 3 ? Theme.danger : Theme.fg-muted;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (root.moving) {
+                        root.press(MakeAct.card-play, root.card.at);
+                    } else {
+                        root.press(MakeAct.look-at, root.card.at * 100 + root.card.chosen);
+                    }
+                }
             }
         }
-        if root.card.state == 1: Moving { }
-
-        if root.pictured: HorizontalLayout {
+        // The others that were made with it.
+        if root.pictured && root.card.many: HorizontalLayout {
             alignment: start;
             for picture in root.data.pictures: HorizontalLayout {
-                padding-right: picture.card == root.card.at ? 6px : 0px;
-                if picture.card == root.card.at: TouchArea {
-                    width: 112px;
-                    height: 112px;
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.press(MakeAct.look-at, root.card.at * 100 + picture.index);
+                padding-right: picture.card == root.card.at ? 5px : 0px;
+                if picture.card == root.card.at: Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 6px;
+                    clip: true;
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: picture.shown;
+                        image-fit: cover;
                     }
                     Rectangle {
-                        background: Theme.field;
-                        border-radius: Theme.r;
+                        border-radius: 6px;
                         border-width: picture.chosen ? 2px : 0px;
                         border-color: Theme.accent;
-                        Image {
-                            x: 3px;
-                            y: 3px;
-                            width: parent.width - 6px;
-                            height: parent.height - 6px;
-                            source: picture.shown;
-                            image-fit: contain;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.press(MakeAct.look-at, root.card.at * 100 + picture.index);
                         }
                     }
                 }
             }
         }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.card.name + (root.moving ? " · " + root.card.seconds + " s" : "");
+                color: Theme.fg;
+                font-size: Theme.fs-lg;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Text {
+                text: root.card.state == 1 ? I18n.t("make.making")
+                    : root.card.state == 3 ? I18n.t("make.failedShort")
+                    : root.card.state == 0 ? I18n.t("film.notMade")
+                    : root.card.taken ? "✓ " + I18n.t("make.accepted")
+                    : root.spoken ? I18n.t("film.listen") : I18n.t("film.fresh");
+                color: root.card.state == 3 ? Theme.danger
+                    : root.card.state == 1 || (root.card.state == 2 && root.card.taken) ? Theme.accent
+                    : Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                font-weight: root.card.taken ? 700 : 400;
+                vertical-alignment: center;
+            }
+            if !root.card.editing && root.card.state != 1: Button {
+                glyph: Glyph.more;
+                square: true;
+                ghost: true;
+                label: I18n.t("film.more");
+                clicked => { root.more = !root.more; }
+            }
+        }
+        if root.card.state == 1: Moving { }
 
         if root.card.editing: Dictated {
             data: root.data;
@@ -286,24 +418,30 @@ component CardView inherits Rectangle {
             }
             Button {
                 glyph: Glyph.sparkle;
+                square: true;
                 label: I18n.t("make.askCard");
                 enabled: root.data.card-note != "" && !root.data.thinking;
                 clicked => { root.press(MakeAct.card-ask, root.card.at); }
             }
         }
-        if root.card.editing: Row {
+        if root.card.editing: HorizontalLayout {
+            spacing: 6px;
             Button {
+                block: true;
                 primary: true;
                 label: I18n.t("make.saveCard");
                 clicked => { root.press(MakeAct.card-save, root.card.at); }
             }
             Button {
+                block: true;
                 label: I18n.t("common.cancel");
                 clicked => { root.press(MakeAct.card-leave, root.card.at); }
             }
             Button {
                 glyph: Glyph.trash;
+                square: true;
                 danger: root.sure;
+                primary: root.sure;
                 label: root.sure ? I18n.t("make.removeSure") : I18n.t("make.remove");
                 clicked => {
                     if (root.sure) {
@@ -316,33 +454,27 @@ component CardView inherits Rectangle {
         }
 
         // A prompt is long; what was made says more than it.
-        if !root.card.editing && root.card.state != 2: Words {
+        if !root.card.editing && (root.spoken || root.card.state != 2): Folded {
             text: root.card.text;
-            color: Theme.fg;
         }
         if !root.card.editing && root.card.uses != "" && root.card.state != 2: Words {
             text: root.card.uses;
             color: Theme.fg-dim;
             font-size: Theme.fs-sm;
         }
-        if root.card.state == 2: Words {
-            text: root.card.file;
-            font-size: Theme.fs-sm;
-        }
         if root.card.why != "": Words {
             text: root.card.why;
             color: Theme.danger;
         }
-        if root.spoken && root.card.state != 2: DialogRow {
-            label: I18n.t("make.voiceOf");
-            SceneSelect {
-                options: root.data.voices;
-                value: root.card.voice;
-                placeholder: I18n.t("make.chooseVoice");
-                chosen(index) => {
-                    root.chose(MakePick.card-voice, root.card.at * 100 + index);
-                }
-            }
+        if root.spoken && root.card.state == 2: Listening {
+            card: root.card;
+            play => { root.press(MakeAct.card-play, root.card.at); }
+        }
+        if root.spoken && root.card.state != 2: SceneSelect {
+            options: root.data.voices;
+            value: root.card.voice;
+            placeholder: I18n.t("make.chooseVoice");
+            chosen(index) => { root.chose(MakePick.card-voice, root.card.at * 100 + index); }
         }
 
         if !root.card.editing && root.card.state == 1: Row {
@@ -351,41 +483,94 @@ component CardView inherits Rectangle {
                 clicked => { root.press(MakeAct.card-cancel, root.card.at); }
             }
         }
-        if !root.card.editing && root.card.state != 1: Row {
-            if root.card.remedy != "": Button {
+        if !root.card.editing && (root.card.state == 0 || root.card.state == 3): HorizontalLayout {
+            spacing: 6px;
+            Button {
+                block: true;
                 primary: true;
-                label: root.card.remedy;
-                clicked => { root.press(MakeAct.card-remedy, root.card.at); }
+                label: root.card.remedy != "" ? root.card.remedy
+                    : root.card.state == 3 ? I18n.t("make.again") : I18n.t("make.approve");
+                clicked => {
+                    root.press(root.card.remedy != "" ? MakeAct.card-remedy : MakeAct.card-approve,
+                        root.card.at);
+                }
             }
-            if root.card.state != 2: Button {
-                primary: root.card.remedy == "";
-                label: root.card.state == 3 ? I18n.t("make.again") : I18n.t("make.approve");
-                clicked => { root.press(MakeAct.card-approve, root.card.at); }
+            Button {
+                block: true;
+                label: I18n.t("make.editCard");
+                clicked => { root.press(MakeAct.card-edit, root.card.at); }
             }
-            if root.card.state == 2 && !root.pictured: Button {
-                glyph: Glyph.play;
-                label: I18n.t("make.play");
-                clicked => { root.press(MakeAct.card-play, root.card.at); }
+        }
+        if !root.card.editing && root.card.state == 2 && !(root.spoken && root.card.taken): HorizontalLayout {
+            spacing: 6px;
+            if !root.card.taken: Button {
+                block: true;
+                primary: true;
+                glyph: Glyph.check;
+                label: I18n.t("make.takeIt");
+                clicked => { root.press(MakeAct.card-take, root.card.at); }
             }
-            if root.card.state == 2: Button {
+            if root.card.taken: Button {
+                block: true;
+                label: I18n.t("film.look");
+                clicked => {
+                    if (root.moving) {
+                        root.press(MakeAct.card-play, root.card.at);
+                    } else {
+                        root.press(MakeAct.look-at, root.card.at * 100 + root.card.chosen);
+                    }
+                }
+            }
+            Button {
+                block: true;
                 label: I18n.t("make.redo");
                 clicked => { root.press(MakeAct.card-anew, root.card.at); }
             }
-            Button {
+            if root.spoken: Button {
+                block: true;
+                label: I18n.t("film.editText");
+                clicked => { root.press(MakeAct.card-edit, root.card.at); }
+            }
+        }
+        if root.more && !root.card.editing && root.card.state != 1: VerticalLayout {
+            spacing: 5px;
+            if root.card.state == 2: Words {
+                text: root.card.file;
+                font-size: Theme.fs-sm;
+            }
+            if root.card.state == 2 && root.card.taken: Button {
+                block: true;
+                label: I18n.t("film.untake");
+                clicked => { root.press(MakeAct.card-take, root.card.at); }
+            }
+            if root.card.state == 2 && root.card.taken && root.spoken: Button {
+                block: true;
+                label: I18n.t("make.redo");
+                clicked => { root.press(MakeAct.card-anew, root.card.at); }
+            }
+            if root.card.remedy != "": Button {
+                block: true;
+                label: I18n.t("make.again");
+                clicked => { root.press(MakeAct.card-approve, root.card.at); }
+            }
+            if root.card.state == 2: Button {
+                block: true;
                 label: I18n.t("make.editCard");
                 clicked => { root.press(MakeAct.card-edit, root.card.at); }
             }
             Button {
+                block: true;
                 glyph: Glyph.folder;
-                square: true;
                 label: I18n.t("make.ownFile");
                 clicked => { root.press(MakeAct.card-own, root.card.at); }
             }
             if root.data.view == 1: Button {
+                block: true;
                 label: I18n.t("make.fromLibrary");
                 clicked => { root.press(MakeAct.card-shelf, root.card.at); }
             }
             if root.data.view == 1 && root.card.state == 2: Button {
+                block: true;
                 label: I18n.t("make.keepCard");
                 clicked => { root.press(MakeAct.card-keep, root.card.at); }
             }
@@ -471,6 +656,7 @@ component QueueList inherits VerticalLayout {
 
 // What the step has come to, to be read, changed and accepted.
 component StepSheet inherits Rectangle {
+    height: self.preferred-height;
     in property <MakeData> data;
     in property <string> name;
     property <int> view: root.data.view;
@@ -480,40 +666,67 @@ component StepSheet inherits Rectangle {
     callback edited(field: MakeField, text: string);
     callback chose(pick: MakePick, index: int);
 
-    background: Theme.panel;
-    border-radius: Theme.r;
-    border-width: 1px;
-    border-color: Theme.line-strong;
+    /// What the step is made with is shown: when asked for, and while
+    /// nothing can be made without it.
+    property <bool> settings;
+    property <bool> needs: (root.view == 1 && root.data.site == 0 && root.data.photo-model < 0)
+        || (root.view == 4 && root.data.network < 0);
+    property <bool> set: root.settings || root.needs;
+    property <bool> tunes: root.view != 2 && root.view != 5;
+    property <bool> pairs: (root.view == 1 || root.view == 6) && root.width > 460px;
+    property <int> price: root.view == 4 ? root.data.clip-mode : root.data.photo-mode;
+    property <string> model: root.view == 4
+        ? (root.data.network < 0 ? "" : root.data.networks[root.data.network])
+        : root.data.site == 1 ? "Google Flow"
+        : root.data.photo-model < 0 ? "" : root.data.photo-models[root.data.photo-model];
+    changed view => { root.settings = false; }
 
     VerticalLayout {
-        padding: 12px;
-        spacing: 10px;
+        spacing: 12px;
 
         HorizontalLayout {
             spacing: 8px;
-            Text {
+            VerticalLayout {
                 horizontal-stretch: 1;
-                text: (root.view + 1) + ". " + root.name;
-                color: Theme.fg;
-                font-size: Theme.fs;
-                font-weight: 700;
-                vertical-alignment: center;
+                alignment: center;
+                spacing: 3px;
+                Text {
+                    text: (root.view + 1) + ". " + root.name;
+                    color: Theme.fg;
+                    font-size: 18px;
+                    font-weight: 700;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+                if root.data.counts != "": Words {
+                    text: root.data.counts;
+                    font-size: Theme.fs-sm;
+                }
+                // By which model, and for money or not.
+                if (root.view == 1 || root.view == 4) && root.model != "": Words {
+                    text: root.model + (root.view == 1 && root.data.site == 1 ? "" : " · "
+                        + (root.price == 0 ? I18n.t("make.modeFree")
+                        : root.price == 1 ? I18n.t("make.modePaid") : I18n.t("make.modeAny")));
+                    color: root.price == 0 ? Theme.fg-muted : Theme.warn;
+                    font-size: Theme.fs-sm;
+                }
             }
-            if !root.live: Text {
-                text: I18n.t("make.accepted");
-                color: Theme.green;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
+            if root.tunes: VerticalLayout {
+                alignment: center;
+                Button {
+                    label: I18n.t("film.settings");
+                    primary: root.settings;
+                    clicked => { root.settings = !root.settings; }
+                }
             }
         }
-        if root.data.used != "": Words {
+        if root.set && root.data.used != "": Words {
             text: I18n.t1("make.bySkills", root.data.used);
-            color: Theme.fg-dim;
             font-size: Theme.fs-sm;
         }
 
         // ── the story ──
-        if root.view == 0: DialogRow {
+        if root.view == 0 && root.set: DialogRow {
             label: I18n.t("make.film");
             SceneSelect {
                 options: root.data.ratios;
@@ -528,6 +741,9 @@ component StepSheet inherits Rectangle {
                 max-length: 4;
                 edited(text) => { root.edited(MakeField.film-seconds, text); }
             }
+        }
+        if root.view == 0 && root.set: DialogRow {
+            label: I18n.t("common.model");
             SceneSelect {
                 options: root.data.networks;
                 value: root.data.network;
@@ -535,7 +751,7 @@ component StepSheet inherits Rectangle {
                 chosen(index) => { root.chose(MakePick.network, index); }
             }
         }
-        if root.view == 0: DialogRow {
+        if root.view == 0 && root.set: DialogRow {
             label: I18n.t("make.set");
             SceneSelect {
                 options: root.data.sets;
@@ -543,28 +759,24 @@ component StepSheet inherits Rectangle {
                 chosen(index) => { root.chose(MakePick.set, index); }
             }
         }
-        if root.view == 0: Words { text: I18n.t("make.ideaHint"); }
+        if root.view == 0 && root.set: Words { text: I18n.t("make.projectRules"); }
+        if root.view == 0 && root.set: Dictated {
+            data: root.data;
+            field: Spoken.rules;
+            value: root.data.rules;
+            box-height: 90px;
+            edited(text) => { root.edited(MakeField.project-rules, text); }
+            press(act, row) => { root.press(act, row); }
+        }
+        if root.view == 0 && root.data.story == "": Words { text: I18n.t("make.ideaHint"); }
         if root.view == 0: Dictated {
             data: root.data;
             field: Spoken.story;
             value: root.data.story;
-            box-height: 200px;
+            box-height: 340px;
             enabled: root.live;
             edited(text) => { root.edited(MakeField.story, text); }
             press(act, row) => { root.press(act, row); }
-        }
-        if root.view == 0: DialogSection {
-            collapsible: true;
-            open: false;
-            title: I18n.t("make.projectRules");
-            Dictated {
-                data: root.data;
-                field: Spoken.rules;
-                value: root.data.rules;
-                box-height: 90px;
-                edited(text) => { root.edited(MakeField.project-rules, text); }
-                press(act, row) => { root.press(act, row); }
-            }
         }
 
         // ── the storyboard ──
@@ -572,20 +784,20 @@ component StepSheet inherits Rectangle {
             data: root.data;
             field: Spoken.board;
             value: root.data.board;
-            box-height: 280px;
+            box-height: 420px;
             enabled: root.live;
             edited(text) => { root.edited(MakeField.board, text); }
             press(act, row) => { root.press(act, row); }
         }
 
-        // ── what things are made with, always in sight ──
-        if root.view == 1 || root.view == 6: PhotoSettings {
+        // ── what things are made with ──
+        if root.set && (root.view == 1 || root.view == 6): PhotoSettings {
             data: root.data;
             press(act, row) => { root.press(act, row); }
             edited(field, text) => { root.edited(field, text); }
             chose(pick, index) => { root.chose(pick, index); }
         }
-        if root.view == 4: ClipSettings {
+        if root.set && root.view == 4: ClipSettings {
             data: root.data;
             press(act, row) => { root.press(act, row); }
             edited(field, text) => { root.edited(field, text); }
@@ -603,7 +815,7 @@ component StepSheet inherits Rectangle {
                 clicked => { root.press(MakeAct.open-accounts, 0); }
             }
         }
-        if root.view == 3 && root.data.has-key: Row {
+        if root.set && root.view == 3 && root.data.has-key: Row {
             Button {
                 glyph: Glyph.reset;
                 label: I18n.t("make.readVoices");
@@ -631,7 +843,7 @@ component StepSheet inherits Rectangle {
                 enabled: root.data.price == "" && root.data.doing == "";
                 clicked => { root.press(MakeAct.quote, 0); }
             }
-            Button {
+            if root.data.cards.length == 0 || root.set: Button {
                 glyph: Glyph.sparkle;
                 label: root.data.cards.length == 0 ? I18n.t("make.prepare")
                     : I18n.t("make.prepareAgain");
@@ -648,12 +860,24 @@ component StepSheet inherits Rectangle {
             text: I18n.t("make.noCards");
             color: Theme.fg-dim;
         }
-        for card in root.data.cards: CardView {
-            data: root.data;
-            card: card;
-            press(act, row) => { root.press(act, row); }
-            edited(field, text) => { root.edited(field, text); }
-            chose(pick, index) => { root.chose(pick, index); }
+        if root.data.cards.length > 0: HorizontalLayout {
+            spacing: 12px;
+            for column in root.pairs ? 2 : 1: VerticalLayout {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                alignment: start;
+                for card[row] in root.data.cards: VerticalLayout {
+                    property <bool> mine: !root.pairs || Math.mod(row, 2) == column;
+                    padding-bottom: self.mine ? 12px : 0px;
+                    if self.mine: CardView {
+                        data: root.data;
+                        card: card;
+                        press(act, row) => { root.press(act, row); }
+                        edited(field, text) => { root.edited(field, text); }
+                        chose(pick, index) => { root.chose(pick, index); }
+                    }
+                }
+            }
         }
         if root.view == 1 || root.view == 4: QueueList {
             data: root.data;
@@ -807,178 +1031,6 @@ component StepSheet inherits Rectangle {
             }
         }
 
-        // ── and on ──
-        if root.view == root.data.accepted: Row {
-            Button {
-                primary: true;
-                glyph: Glyph.check;
-                label: I18n.t("make.accept");
-                clicked => { root.press(MakeAct.accept, root.view); }
-            }
-            if root.view < 6: Button {
-                label: I18n.t("make.skip");
-                clicked => { root.press(MakeAct.skip, root.view); }
-            }
-        }
-        if root.view < root.data.accepted: Row {
-            Button {
-                label: I18n.t("make.redo");
-                clicked => { root.press(MakeAct.redo, root.view); }
-            }
-        }
-        if root.view > root.data.accepted: Words {
-            text: I18n.t("make.notYet");
-            color: Theme.fg-dim;
-            font-size: Theme.fs-sm;
-        }
-    }
-}
-
-// One thing said: the person's at the right in a bubble, Claude's over the
-// whole width as a text to be read, with what it changed under it.
-component SaidView inherits VerticalLayout {
-    in property <MakeData> data;
-    in property <MakeSaidRow> said;
-    in property <length> room;
-    callback press(act: MakeAct, row: int);
-    spacing: 6px;
-
-    if root.said.mine: HorizontalLayout {
-        alignment: end;
-        Rectangle {
-            background: Theme.green.with-alpha(0.18);
-            border-radius: 10px;
-            HorizontalLayout {
-                padding: 9px;
-                padding-left: 12px;
-                padding-right: 12px;
-                mine := Text {
-                    text: root.said.text;
-                    color: Theme.fg;
-                    font-size: Theme.fs;
-                    wrap: word-wrap;
-                    width: Math.min(measure.preferred-width + 1px, root.room * 0.76);
-                }
-            }
-            measure := Text {
-                visible: false;
-                text: root.said.text;
-                font-size: Theme.fs;
-            }
-        }
-    }
-    if root.said.trouble: Rectangle {
-        background: Theme.danger-wash;
-        border-radius: Theme.r;
-        border-width: 1px;
-        border-color: Theme.danger-edge;
-        HorizontalLayout {
-            padding: 9px;
-            Words {
-                text: root.said.text;
-                color: Theme.fg;
-            }
-        }
-    }
-    if !root.said.mine && !root.said.trouble: StyledText {
-        text: root.said.rich;
-        default-color: Theme.fg;
-        default-font-size: Theme.fs;
-        link-color: Theme.accent;
-        width: root.room;
-    }
-    VerticalLayout {
-        for change in root.data.changes: VerticalLayout {
-            padding-bottom: change.said == root.said.at ? 6px : 0px;
-            if change.said == root.said.at: Rectangle {
-                background: Theme.raised;
-                border-radius: Theme.r;
-                HorizontalLayout {
-                    padding: 7px;
-                    padding-left: 10px;
-                    spacing: 6px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        Words {
-                            text: (change.state == 1 ? "✓ " : "") + change.text;
-                            color: change.state == 1 ? Theme.fg
-                                : change.state == 2 ? Theme.fg-dim : Theme.fg-hot;
-                        }
-                        if change.why != "": Words {
-                            text: change.why;
-                            color: Theme.danger;
-                            font-size: Theme.fs-sm;
-                        }
-                    }
-                    if change.state == 0: Button {
-                        primary: true;
-                        label: I18n.t("make.apply");
-                        clicked => {
-                            root.press(MakeAct.change-apply, change.said * 100 + change.index);
-                        }
-                    }
-                    if change.state == 0: Button {
-                        label: I18n.t("make.leave");
-                        clicked => {
-                            root.press(MakeAct.change-leave, change.said * 100 + change.index);
-                        }
-                    }
-                    if change.state == 1 && change.undoes: Button {
-                        label: I18n.t("make.takeBack");
-                        clicked => {
-                            root.press(MakeAct.change-undo, change.said * 100 + change.index);
-                        }
-                    }
-                    if change.state == 2: Button {
-                        label: I18n.t("make.apply");
-                        clicked => {
-                            root.press(MakeAct.change-apply, change.said * 100 + change.index);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !root.said.mine && !root.said.trouble && root.said.text != "": Row {
-        CopyChip { text: root.said.text; }
-    }
-}
-
-// The steps, over the chat: where it stands, and the way to any of them.
-component StepBar inherits HorizontalLayout {
-    in property <MakeData> data;
-    in property <[string]> names;
-    callback press(act: MakeAct, row: int);
-    spacing: 4px;
-
-    for name[step] in root.names: pill := Rectangle {
-        property <bool> here: step == root.data.view;
-        property <bool> through: step < root.data.accepted;
-        horizontal-stretch: 1;
-        min-width: 0px;
-        height: 34px;
-        border-radius: Theme.r;
-        background: self.here ? Theme.accent-soft : pressing.has-hover ? Theme.field-hover : Theme.field;
-        border-width: self.here ? 1px : 0px;
-        border-color: Theme.accent;
-        pressing := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.press(MakeAct.view, step); }
-        }
-        HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
-            Text {
-                text: (pill.through ? "✓ " : (step + 1) + " ") + name;
-                color: pill.through ? Theme.green
-                    : pill.here ? Theme.fg : Theme.fg-muted;
-                font-size: Theme.fs-sm;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
     }
 }
 
@@ -1184,125 +1236,99 @@ component Library inherits Rectangle {
     }
 }
 
-// Where the person writes: Enter sends, Shift+Enter is a new line.
-component Asking inherits Rectangle {
+// What the step has come to, and at its foot the way to the next one.
+component ResultPanel inherits Rectangle {
     in property <MakeData> data;
+    in property <[string]> names;
+    property <int> view: root.data.view;
+    property <bool> turn: root.view == root.data.accepted;
     callback press(act: MakeAct, row: int);
     callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
 
-    background: Theme.well;
-    border-radius: 10px;
-    border-width: 1px;
-    border-color: words.has-focus ? Theme.accent : Theme.line-strong;
+    border-radius: 18px;
+    background: Theme.launch-panel;
+    clip: true;
+    changed view => { scroll.to-follow(); }
 
     VerticalLayout {
-        padding: 8px;
-        spacing: 6px;
-
-        if root.data.attached != "": HorizontalLayout {
-            spacing: 6px;
+        padding: 18px;
+        spacing: 12px;
+        scroll := PaneScroll {
+            vertical-stretch: 1;
+            follow: 0px;
+            VerticalLayout {
+                padding-right: 10px;
+                StepSheet {
+                    data: root.data;
+                    name: root.names[root.view];
+                    press(act, row) => { root.press(act, row); }
+                    edited(field, text) => { root.edited(field, text); }
+                    chose(pick, index) => { root.chose(pick, index); }
+                }
+            }
+        }
+        if root.turn && !root.data.ready: Words {
+            text: root.data.cards.length > 0 ? I18n.t("film.acceptFirst") : I18n.t("film.emptyYet");
+            font-size: Theme.fs-sm;
+        }
+        if root.turn: HorizontalLayout {
+            spacing: 8px;
+            Button {
+                block: true;
+                large: true;
+                primary: root.data.ready;
+                enabled: root.data.ready;
+                label: root.view < 6
+                    ? I18n.t2("film.next", root.view + 2, root.names[root.view + 1])
+                    : I18n.t("make.accept");
+                clicked => { root.press(MakeAct.accept, root.view); }
+            }
+            if root.view < 6 && !root.data.ready: Button {
+                large: true;
+                label: I18n.t("make.skip");
+                clicked => { root.press(MakeAct.skip, root.view); }
+            }
+        }
+        if root.view < root.data.accepted: HorizontalLayout {
+            spacing: 8px;
             Text {
                 horizontal-stretch: 1;
-                text: root.data.attached;
-                color: Theme.fg-muted;
-                font-size: Theme.fs-sm;
+                text: "✓ " + I18n.t("film.stepDone");
+                color: Theme.accent;
+                font-size: Theme.fs;
                 vertical-alignment: center;
                 overflow: elide;
+                min-width: 0px;
             }
             Button {
-                glyph: Glyph.close;
-                square: true;
-                label: I18n.t("make.remove");
-                clicked => { root.press(MakeAct.drop-attached, 0); }
+                large: true;
+                label: I18n.t("film.redoStep");
+                clicked => { root.press(MakeAct.redo, root.view); }
             }
         }
-        flick := Flickable {
-            height: Math.min(140px, Math.max(22px, words.preferred-height));
-            content-height: Math.max(self.height, words.preferred-height);
-            interactive: false;
-            words := TextInput {
-                width: flick.width;
-                height: Math.max(self.preferred-height, flick.height);
-                color: Theme.fg;
-                font-size: Theme.fs;
-                single-line: false;
-                wrap: word-wrap;
-                selection-background-color: Theme.accent;
-                selection-foreground-color: Theme.on-accent;
-                property <string> given: root.data.question;
-                init => { self.text = self.given; }
-                changed given => {
-                    if (self.text != self.given) { self.text = self.given; }
-                }
-                edited => { root.edited(MakeField.question, self.text); }
-                key-pressed(event) => {
-                    if (event.text == Key.Return && !event.modifiers.shift) {
-                        root.press(MakeAct.ask, 0);
-                        return accept;
-                    }
-                    return reject;
-                }
-                cursor-position-changed(at) => {
-                    if (at.y + flick.content-y < 0) {
-                        flick.content-y = -at.y;
-                    } else if (at.y + 20px + flick.content-y > flick.height) {
-                        flick.content-y = flick.height - at.y - 20px;
-                    }
-                }
-            }
-            if words.text == "": Text {
-                x: 0;
-                text: root.data.hear-field == Spoken.question && root.data.hear-state == 2
-                    ? I18n.t("make.speakNow") : I18n.t("make.askHint");
-                color: Theme.fg-dim;
-                font-size: Theme.fs;
-            }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Button {
-                glyph: Glyph.image;
-                square: true;
-                label: I18n.t("make.attach");
-                clicked => { root.press(MakeAct.attach, 0); }
-            }
-            Mic {
-                field: Spoken.question;
-                hear-field: root.data.hear-field;
-                hear-state: root.data.hear-state;
-                press(act, row) => { root.press(act, row); }
-            }
-            Button {
-                glyph: Glyph.settings;
-                square: true;
-                label: I18n.t("make.myRules");
-                clicked => { root.press(MakeAct.open-rules, 0); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            if root.data.stoppable: Button {
-                glyph: Glyph.stop;
-                label: I18n.t("make.stop");
-                clicked => { root.press(MakeAct.stop-asking, 0); }
-            }
-            if !root.data.stoppable: Button {
-                primary: true;
-                label: I18n.t("make.send");
-                enabled: root.data.question != "" && root.data.project;
-                clicked => { root.press(MakeAct.ask, 0); }
-            }
+        if root.view > root.data.accepted: Words {
+            text: I18n.t("make.notYet");
+            font-size: Theme.fs-sm;
         }
     }
 }
 
-// The card a clip is made in, from its idea to where it is published: one
-// chat, with the steps over it. It floats beside the timeline, which it
-// asks about.
+// The place a clip is made in, from its idea to where it is published: the
+// steps and the other films at the left, the chat in the middle, and what
+// the step has come to at the right.
 export component MakeDialog inherits Modal {
     in property <MakeData> data;
+    in property <[RecentProjectData]> projects;
 
     callback press(act: MakeAct, row: int);
     callback edited(field: MakeField, text: string);
     callback chose(pick: MakePick, index: int);
+    callback open-project(path: string);
+    callback new-project();
+    /// To a page of the launch screen: 0 the trends, 1 the accounts, 2 the
+    /// chat that belongs to no film, 3 whichever it was.
+    callback leave(page: int);
 
     property <[string]> names: [
         I18n.t("make.story"),
@@ -1313,11 +1339,12 @@ export component MakeDialog inherits Modal {
         I18n.t("make.montage"),
         I18n.t("make.publish"),
     ];
-    property <int> count: root.data.said.length;
-    property <int> view: root.data.view;
-    /// Where the newest message begins, and whether the step's sheet is
-    /// under it: then that is what is to be read, not its end.
-    property <length> newest;
+    /// Too narrow for the names at the left, and for the chat and the
+    /// results beside each other.
+    property <bool> rail: root.width < 1120px;
+    property <bool> single: root.width < 820px;
+    property <bool> slim: root.width < 600px;
+    property <int> half;
 
     open: root.data.open;
     title: I18n.t("make.title");
@@ -1325,139 +1352,74 @@ export component MakeDialog inherits Modal {
     surface-width: 760px;
     surface-height: 760px;
 
-    // What is new is at the end.
-    changed count => { chat.to-follow(); }
-    changed view => { chat.to-follow(); }
-
     Rectangle {
-        FocusScope {
-            capture-key-pressed(event) => {
-                if (event.modifiers.control && event.text == "d" && root.data.open) {
-                    root.press(MakeAct.dictate, -1);
-                    return accept;
-                }
-                return reject;
+        background: Theme.launch-page;
+        HorizontalLayout {
+            padding: root.slim ? 8px : 12px;
+            padding-top: 4px;
+            spacing: 12px;
+
+            if !root.slim: FilmSide {
+                width: root.rail ? 54px : Math.max(232px, Math.min(290px, root.width * 0.19));
+                rail: root.rail;
+                data: root.data;
+                names: root.names;
+                projects: root.projects;
+                press(act, row) => { root.press(act, row); }
+                open-project(path) => { root.open-project(path); }
+                new-project => { root.new-project(); }
+                leave(page) => { root.leave(page); }
+                home => { root.leave(3); }
             }
             VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
-
-                StepBar {
-                    data: root.data;
-                    names: root.names;
-                    press(act, row) => { root.press(act, row); }
+                horizontal-stretch: 1;
+                spacing: 8px;
+                if root.single: SceneSegments {
+                    options: [I18n.t("film.chat"), I18n.t("film.results")];
+                    value: root.half;
+                    chosen(index) => { root.half = index; }
                 }
-                if !root.data.project: Words {
-                    text: I18n.t("sounds.openProjectFirst");
-                    color: Theme.warn;
-                }
-
-                chat := PaneScroll {
+                HorizontalLayout {
                     vertical-stretch: 1;
-                    follow: root.count == 0 ? 0px
-                        : root.data.said[root.count - 1].sheet && !root.data.thinking
-                        ? root.newest : 1000000px;
-                    VerticalLayout {
-                        padding-right: 10px;
-                        spacing: 14px;
-
-                        if !root.data.sheet-said && root.data.project: StepSheet {
-                            data: root.data;
-                            name: root.names[root.data.view];
-                            press(act, row) => { root.press(act, row); }
-                            edited(field, text) => { root.edited(field, text); }
-                            chose(pick, index) => { root.chose(pick, index); }
-                        }
-                        for said[row] in root.data.said: VerticalLayout {
-                            property <length> begins: self.y;
-                            property <bool> last: row == root.count - 1;
-                            spacing: 14px;
-                            init => { if (self.last) { root.newest = self.begins; } }
-                            changed begins => {
-                                if (self.last) { root.newest = self.begins; }
+                    spacing: 12px;
+                    if !root.single || root.half == 0: Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 18px;
+                        background: Theme.launch-panel;
+                        clip: true;
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            if !root.data.project: Words {
+                                text: I18n.t("sounds.openProjectFirst");
+                                color: Theme.warn;
                             }
-                            changed last => {
-                                if (self.last) { root.newest = self.begins; }
-                            }
-                            SaidView {
+                            ChatView {
+                                vertical-stretch: 1;
                                 data: root.data;
-                                said: said;
-                                room: chat.width - 10px;
-                                press(act, row) => { root.press(act, row); }
-                            }
-                            if said.sheet: StepSheet {
-                                data: root.data;
-                                name: root.names[root.data.view];
+                                empty: I18n.t("film.chatEmpty");
+                                fits: Math.max(0, Math.floor((root.width * (root.single ? 0.9 : 0.41) - 340px) / 156px));
                                 press(act, row) => { root.press(act, row); }
                                 edited(field, text) => { root.edited(field, text); }
-                                chose(pick, index) => { root.chose(pick, index); }
-                            }
-                        }
-                        if root.data.thinking: StyledText {
-                            text: root.data.live;
-                            default-color: Theme.fg;
-                            default-font-size: Theme.fs;
-                            width: chat.width - 10px;
-                        }
-                        if root.data.signed-out: Row {
-                            Button {
-                                primary: true;
-                                label: I18n.t("scene.signIn");
-                                clicked => { root.press(MakeAct.sign-in-claude, 0); }
                             }
                         }
                     }
-                }
-
-                // That something is going on, what, and for how long.
-                if root.data.doing != "": VerticalLayout {
-                    property <int> seconds;
-                    height: self.preferred-height;
-                    spacing: 4px;
-                    Timer {
-                        interval: 1s;
-                        running: true;
-                        triggered => { seconds += 1; }
+                    if !root.single: ResultPanel {
+                        width: Math.max(330px, Math.min(640px, root.width * 0.4));
+                        data: root.data;
+                        names: root.names;
+                        press(act, row) => { root.press(act, row); }
+                        edited(field, text) => { root.edited(field, text); }
+                        chose(pick, index) => { root.chose(pick, index); }
                     }
-                    Moving { }
-                    Text {
-                        text: root.data.doing + "  " + seconds + " s"
-                            + (seconds > 120 ? "  ·  " + I18n.t("make.takesLong") : "");
-                        color: Theme.fg-muted;
-                        font-size: Theme.fs-sm;
+                    if root.single && root.half == 1: ResultPanel {
+                        horizontal-stretch: 1;
+                        data: root.data;
+                        names: root.names;
+                        press(act, row) => { root.press(act, row); }
+                        edited(field, text) => { root.edited(field, text); }
+                        chose(pick, index) => { root.chose(pick, index); }
                     }
-                }
-                if root.data.confirm != "": Rectangle {
-                    background: Theme.raised;
-                    border-radius: Theme.r;
-                    border-width: 1px;
-                    border-color: Theme.warn;
-                    HorizontalLayout {
-                        padding: 10px;
-                        spacing: 6px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            Words {
-                                text: root.data.confirm;
-                                color: Theme.fg;
-                            }
-                        }
-                        Button {
-                            primary: true;
-                            label: I18n.t("make.goOn");
-                            clicked => { root.press(MakeAct.confirm, 0); }
-                        }
-                        Button {
-                            label: I18n.t("common.cancel");
-                            clicked => { root.press(MakeAct.leave-confirm, 0); }
-                        }
-                    }
-                }
-                Asking {
-                    data: root.data;
-                    press(act, row) => { root.press(act, row); }
-                    edited(field, text) => { root.edited(field, text); }
                 }
             }
         }

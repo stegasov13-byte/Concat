@@ -1,0 +1,933 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// The conversation with Claude: the same beside a film and on the launch
+// screen. What the person said is at the right, Claude's at the left with
+// its mark, and what it changed is a line of its own under it.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button, CopyChip, Field } from "../primitives/modal.slint";
+import { PaneScroll } from "../workspace/pane.slint";
+import { Words } from "scene.slint";
+import {
+    MakeAct, MakeChangeRow, MakeData, MakeField, MakeSaidRow, Mic, Moving, Row, Spoken
+} from "make-parts.slint";
+
+/// How many seconds Claude has been at it, counted on from what the program
+/// says.
+component Seconds inherits Rectangle {
+    in property <int> from;
+    out property <int> now;
+    width: 0px;
+    height: 0px;
+    init => { self.now = self.from; }
+    Timer {
+        interval: 1s;
+        running: true;
+        triggered => { root.now += 1; }
+    }
+}
+
+component Mark inherits VerticalLayout {
+    alignment: start;
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: Theme.accent;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: Glyph.sparkle;
+            size: 15px;
+            tint: Theme.on-accent;
+        }
+    }
+}
+
+// What a skill is to say instead of what it says.
+component SkillChange inherits Rectangle {
+    in property <MakeChangeRow> change;
+    in property <bool> busy;
+    callback press(act: MakeAct, row: int);
+    property <int> place: root.change.said * 100 + root.change.index;
+
+    background: Theme.launch-raised;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: root.change.state == 0 ? Theme.accent : Theme.line;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            Words {
+                horizontal-stretch: 1;
+                text: I18n.t1("talk.skillChange", root.change.skill);
+                color: Theme.fg;
+                font-weight: 700;
+            }
+            if root.change.section != "": Text {
+                text: root.change.section;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: top;
+            }
+        }
+        if root.change.old != "": Text {
+            text: I18n.t("talk.was");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+        }
+        if root.change.old != "": Rectangle {
+            border-radius: 7px;
+            background: Theme.danger.with-alpha(0.18);
+            VerticalLayout {
+                padding: 9px;
+                Words { text: root.change.old; color: Theme.fg; }
+            }
+        }
+        Text {
+            text: root.change.old == "" ? I18n.t("talk.added") : I18n.t("talk.willBe");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+        }
+        Rectangle {
+            border-radius: 7px;
+            background: Theme.accent.with-alpha(0.2);
+            VerticalLayout {
+                padding: 9px;
+                Words { text: root.change.new; color: Theme.fg; }
+            }
+        }
+        if root.change.why != "": Words {
+            text: root.change.why;
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+        }
+        if root.change.state == 0: Row {
+            Button {
+                primary: true;
+                glyph: Glyph.check;
+                label: I18n.t("make.takeIt");
+                clicked => { root.press(MakeAct.change-apply, root.place); }
+            }
+            Button {
+                label: I18n.t("make.redo");
+                enabled: !root.busy;
+                clicked => { root.press(MakeAct.change-anew, root.place); }
+            }
+            Button {
+                label: I18n.t("talk.refuse");
+                clicked => { root.press(MakeAct.change-leave, root.place); }
+            }
+        }
+        if root.change.state == 1: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: "✓ " + I18n.t("talk.skillDone");
+                color: Theme.accent;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button {
+                label: I18n.t("make.takeBack");
+                clicked => { root.press(MakeAct.change-undo, root.place); }
+            }
+        }
+        if root.change.state == 2: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: I18n.t("talk.notTaken");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button {
+                label: I18n.t("make.takeIt");
+                clicked => { root.press(MakeAct.change-apply, root.place); }
+            }
+        }
+    }
+}
+
+// Anything else Claude changed, or wants to.
+component ChangeLine inherits VerticalLayout {
+    in property <MakeChangeRow> change;
+    callback press(act: MakeAct, row: int);
+    property <int> place: root.change.said * 100 + root.change.index;
+    spacing: 8px;
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Words {
+                text: (root.change.state == 1 ? "✓ " : "") + root.change.text;
+                color: root.change.state == 2 ? Theme.fg-dim : Theme.fg;
+                font-weight: 600;
+            }
+            if root.change.why != "": Words {
+                text: root.change.why;
+                color: Theme.danger;
+                font-size: Theme.fs-sm;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Row {
+                if root.change.state == 0 || root.change.state == 2: Button {
+                    primary: root.change.state == 0;
+                    label: I18n.t("make.apply");
+                    clicked => { root.press(MakeAct.change-apply, root.place); }
+                }
+                if root.change.state == 0: Button {
+                    label: I18n.t("make.leave");
+                    clicked => { root.press(MakeAct.change-leave, root.place); }
+                }
+                if root.change.state == 1 && root.change.undoes: Button {
+                    label: I18n.t("make.takeBack");
+                    clicked => { root.press(MakeAct.change-undo, root.place); }
+                }
+            }
+        }
+    }
+}
+
+// One thing said.
+component SaidView inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <MakeSaidRow> said;
+    in property <length> room;
+    property <bool> unfolded;
+    property <length> wide: Math.min(root.room, 720px);
+    callback press(act: MakeAct, row: int);
+    spacing: 5px;
+
+    if root.said.mine: Text {
+        text: I18n.t("talk.you") + (root.said.time == "" ? "" : " · " + root.said.time);
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: right;
+    }
+    if root.said.mine && root.said.brief != "": HorizontalLayout {
+        alignment: end;
+        Rectangle {
+            background: Theme.accent-soft;
+            border-radius: 12px;
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 10px;
+                if root.said.brief-shown.width > 0: VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 46px;
+                        height: 62px;
+                        border-radius: 7px;
+                        clip: true;
+                        Image {
+                            width: 100%;
+                            height: 100%;
+                            source: root.said.brief-shown;
+                            image-fit: cover;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    width: Math.min(root.wide * 0.8 - 76px, 380px);
+                    spacing: 5px;
+                    Words { text: root.said.brief; color: Theme.fg; font-weight: 700; }
+                    if root.said.brief-note != "": Words {
+                        text: root.said.brief-note;
+                        font-size: Theme.fs-sm;
+                    }
+                    if root.unfolded: Words { text: root.said.text; color: Theme.fg; }
+                    Row {
+                        Button {
+                            label: root.unfolded ? I18n.t("talk.fold") : I18n.t("talk.unfold");
+                            clicked => { root.unfolded = !root.unfolded; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.said.mine && root.said.brief == "": HorizontalLayout {
+        alignment: end;
+        Rectangle {
+            background: Theme.accent-soft;
+            border-radius: 12px;
+            HorizontalLayout {
+                padding: 9px;
+                padding-left: 13px;
+                padding-right: 13px;
+                Text {
+                    text: root.said.text;
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    wrap: word-wrap;
+                    width: Math.min(measure.preferred-width + 1px, root.wide * 0.8);
+                }
+            }
+            measure := Text {
+                visible: false;
+                text: root.said.text;
+                font-size: Theme.fs;
+            }
+        }
+    }
+    if root.said.trouble: Rectangle {
+        background: Theme.danger-wash;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.danger-edge;
+        HorizontalLayout {
+            padding: 10px;
+            Words { text: root.said.text; color: Theme.fg; }
+        }
+    }
+    if !root.said.mine && !root.said.trouble: HorizontalLayout {
+        spacing: 9px;
+        Mark { }
+        VerticalLayout {
+            width: root.wide - 37px;
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 8px;
+                height: 20px;
+                Text {
+                    text: "Claude";
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.said.time;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+                if root.said.text != "": CopyChip { text: root.said.text; }
+            }
+            Rectangle {
+                background: Theme.launch-raised;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 0px;
+                    StyledText {
+                        text: root.said.rich;
+                        default-color: Theme.fg;
+                        default-font-size: Theme.fs;
+                        link-color: Theme.accent;
+                        width: root.wide - 61px;
+                    }
+                    for change in root.data.changes: VerticalLayout {
+                        property <bool> shown: change.said == root.said.at && change.skill == "";
+                        padding-top: self.shown ? 10px : 0px;
+                        if self.shown: ChangeLine {
+                            change: change;
+                            press(act, row) => { root.press(act, row); }
+                        }
+                    }
+                }
+            }
+            for change in root.data.changes: VerticalLayout {
+                property <bool> shown: change.said == root.said.at && change.skill != "";
+                padding-top: self.shown ? 3px : 0px;
+                if self.shown: SkillChange {
+                    change: change;
+                    busy: root.data.thinking;
+                    press(act, row) => { root.press(act, row); }
+                }
+            }
+        }
+    }
+}
+
+// Claude is writing: how long already, and what there is of it.
+component Writes inherits HorizontalLayout {
+    in property <MakeData> data;
+    in property <length> room;
+    property <length> wide: Math.min(root.room, 720px);
+    spacing: 9px;
+    Mark { }
+    VerticalLayout {
+        width: root.wide - 37px;
+        spacing: 5px;
+        HorizontalLayout {
+            spacing: 8px;
+            height: 20px;
+            alignment: start;
+            Text {
+                text: "Claude";
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            count := Seconds { from: root.data.thinking-for; }
+            Text {
+                text: I18n.t1("talk.writes", count.now)
+                    + (count.now > 120 ? "  ·  " + I18n.t("make.takesLong") : "");
+                color: Theme.accent;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            background: Theme.launch-raised;
+            border-radius: 12px;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 9px;
+                StyledText {
+                    text: root.data.live;
+                    default-color: Theme.fg;
+                    default-font-size: Theme.fs;
+                    width: root.wide - 61px;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 5px;
+                    for at in 3: Rectangle {
+                        property <float> turn: Math.mod(animation-tick() / 1.2s + 1 - at * 0.18, 1);
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.accent.with-alpha(self.turn < 0.4 ? 1 : 0.35);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A skill chosen for the chat.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> removes;
+    callback clicked();
+    height: 28px;
+    min-width: Math.min(150px, label.preferred-width + (root.removes ? 34px : 20px));
+    max-width: self.min-width;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: Theme.accent;
+    background: Theme.accent-soft;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        x: 10px;
+        width: parent.width - (root.removes ? 32px : 20px);
+        height: 100%;
+        text: root.text;
+        color: Theme.fg;
+        font-size: Theme.fs-sm;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.removes: Icon {
+        x: parent.width - 19px;
+        y: (parent.height - self.height) / 2;
+        glyph: Glyph.close;
+        size: 9px;
+        tint: Theme.fg;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The skills, to be ticked: several at a time, and they stay for the chat.
+component SkillPicker inherits Rectangle {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+
+    background: Theme.launch-panel;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: #00000059;
+
+    TouchArea { }
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        Field {
+            value: root.data.skill-query;
+            placeholder: I18n.t("talk.findSkill");
+            edited(text) => { root.edited(MakeField.skill-query, text); }
+        }
+        PaneScroll {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 2px;
+                for skill[row] in root.data.skill-rows: Rectangle {
+                    height: 46px;
+                    border-radius: 8px;
+                    background: skill.chosen ? Theme.launch-field
+                        : over.has-hover ? Theme.launch-raised : Colors.transparent;
+                    accessible-role: checkbox;
+                    accessible-label: skill.name;
+                    accessible-checked: skill.chosen;
+                    accessible-action-default => { root.press(MakeAct.skill-tick, row); }
+                    over := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.press(MakeAct.skill-tick, row); }
+                    }
+                    Rectangle {
+                        x: 9px;
+                        width: 17px;
+                        height: 17px;
+                        border-radius: 5px;
+                        border-width: skill.chosen ? 0px : 1.5px;
+                        border-color: Theme.fg-dim;
+                        background: skill.chosen ? Theme.accent : Colors.transparent;
+                        if skill.chosen: Icon {
+                            x: 3px;
+                            y: 3px;
+                            glyph: Glyph.check;
+                            size: 11px;
+                            weight: 2.6;
+                            tint: Theme.on-accent;
+                        }
+                    }
+                    VerticalLayout {
+                        x: 36px;
+                        width: parent.width - 44px;
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: skill.name;
+                            color: Theme.fg;
+                            font-size: Theme.fs;
+                            font-weight: 600;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                        if skill.note != "": Text {
+                            text: skill.note;
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                    }
+                }
+            }
+        }
+        if root.data.skills-over > 0: Words {
+            text: I18n.t1("talk.tooMany", root.data.skills-over);
+            color: Theme.warn;
+            font-size: Theme.fs-sm;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: I18n.t1("talk.chosen", root.data.chosen.length);
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Button {
+                label: I18n.t("talk.noneOfThem");
+                enabled: root.data.chosen.length > 0;
+                clicked => { root.press(MakeAct.skills-clear, 0); }
+            }
+            Button {
+                primary: true;
+                label: I18n.t("talk.ready");
+                clicked => { root.press(MakeAct.skills-pick, 0); }
+            }
+        }
+    }
+}
+
+// Where the person writes: Enter sends, Shift+Enter is a new line.
+component Asking inherits Rectangle {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    /// So many skills are shown by name; of more, how many they are.
+    in property <int> fits;
+    property <bool> each: root.data.chosen.length <= root.fits;
+
+    background: Theme.launch-well;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: words.has-focus ? Theme.accent : Theme.line-strong;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        if root.data.attached != "": HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.data.attached;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button {
+                glyph: Glyph.close;
+                square: true;
+                label: I18n.t("make.remove");
+                clicked => { root.press(MakeAct.drop-attached, 0); }
+            }
+        }
+        flick := Flickable {
+            height: Math.min(140px, Math.max(22px, words.preferred-height));
+            content-height: Math.max(self.height, words.preferred-height);
+            interactive: false;
+            words := TextInput {
+                width: flick.width;
+                height: Math.max(self.preferred-height, flick.height);
+                color: Theme.fg;
+                font-size: Theme.fs;
+                single-line: false;
+                wrap: word-wrap;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                property <string> given: root.data.question;
+                init => { self.text = self.given; }
+                changed given => {
+                    if (self.text != self.given) { self.text = self.given; }
+                }
+                edited => { root.edited(MakeField.question, self.text); }
+                key-pressed(event) => {
+                    if (event.text == Key.Return && !event.modifiers.shift) {
+                        root.press(MakeAct.ask, 0);
+                        return accept;
+                    }
+                    return reject;
+                }
+                cursor-position-changed(at) => {
+                    if (at.y + flick.content-y < 0) {
+                        flick.content-y = -at.y;
+                    } else if (at.y + 20px + flick.content-y > flick.height) {
+                        flick.content-y = flick.height - at.y - 20px;
+                    }
+                }
+            }
+            if words.text == "": Text {
+                x: 0;
+                text: root.data.hear-field == Spoken.question && root.data.hear-state == 2
+                    ? I18n.t("make.speakNow") : I18n.t("make.askHint");
+                color: Theme.fg-dim;
+                font-size: Theme.fs;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                glyph: Glyph.image;
+                square: true;
+                label: I18n.t("make.attach");
+                clicked => { root.press(MakeAct.attach, 0); }
+            }
+            Mic {
+                field: Spoken.question;
+                hear-field: root.data.hear-field;
+                hear-state: root.data.hear-state;
+                press(act, row) => { root.press(act, row); }
+            }
+            Button {
+                glyph: Glyph.wand;
+                label: I18n.t("make.skill");
+                clicked => { root.press(MakeAct.skills-pick, 0); }
+            }
+            if root.each: HorizontalLayout {
+                spacing: 6px;
+                for name[row] in root.data.chosen: Chip {
+                    text: name;
+                    removes: true;
+                    clicked => { root.press(MakeAct.skill-drop, row); }
+                }
+            }
+            if !root.each: Chip {
+                text: I18n.t1("talk.skills", root.data.chosen.length);
+                clicked => { root.press(MakeAct.skills-pick, 0); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.data.stoppable: Button {
+                glyph: Glyph.stop;
+                label: I18n.t("make.stop");
+                clicked => { root.press(MakeAct.stop-asking, 0); }
+            }
+            if !root.data.stoppable: Button {
+                primary: true;
+                label: I18n.t("make.send");
+                enabled: root.data.question != "" && (root.data.project || root.data.talk);
+                clicked => { root.press(MakeAct.ask, 0); }
+            }
+        }
+    }
+}
+
+// The whole conversation, with the field to write in at its foot.
+export component ChatView inherits Rectangle {
+    in property <MakeData> data;
+    /// Said while there is nothing else.
+    in property <string> empty;
+    /// For how many chosen skills there is room by their names.
+    in property <int> fits: 1;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+
+    property <int> count: root.data.said.length;
+    property <bool> thinking: root.data.thinking;
+    // What is new is at the end.
+    changed count => { chat.to-follow(); }
+    changed thinking => { chat.to-follow(); }
+    public function to-end() { chat.to-follow(); }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && event.text == "d") {
+                root.press(MakeAct.dictate, -1);
+                return accept;
+            }
+            if (event.text == Key.Escape && root.data.picking) {
+                root.press(MakeAct.skills-pick, 0);
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: 10px;
+            chat := PaneScroll {
+                vertical-stretch: 1;
+                init => { self.to-follow(); }
+                VerticalLayout {
+                    padding-right: 10px;
+                    spacing: 16px;
+                    if root.count == 0 && !root.thinking: Words {
+                        text: root.empty;
+                        color: Theme.fg-dim;
+                    }
+                    for said in root.data.said: SaidView {
+                        data: root.data;
+                        said: said;
+                        room: chat.width - 10px;
+                        press(act, row) => { root.press(act, row); }
+                    }
+                    if root.thinking: Writes {
+                        data: root.data;
+                        room: chat.width - 10px;
+                    }
+                    if root.data.signed-out: Row {
+                        Button {
+                            primary: true;
+                            label: I18n.t("scene.signIn");
+                            clicked => { root.press(MakeAct.sign-in-claude, 0); }
+                        }
+                    }
+                }
+            }
+            // That something else is going on, what, and for how long.
+            if root.data.doing != "" && !root.thinking: VerticalLayout {
+                spacing: 4px;
+                count := Seconds { from: 0; }
+                Moving { }
+                Text {
+                    text: root.data.doing + "  " + count.now + " s"
+                        + (count.now > 120 ? "  ·  " + I18n.t("make.takesLong") : "");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+            }
+            if root.data.confirm != "": Rectangle {
+                background: Theme.raised;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: Theme.warn;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Words { text: root.data.confirm; color: Theme.fg; }
+                    Row {
+                        Button {
+                            primary: true;
+                            label: I18n.t("make.goOn");
+                            clicked => { root.press(MakeAct.confirm, 0); }
+                        }
+                        Button {
+                            label: I18n.t("common.cancel");
+                            clicked => { root.press(MakeAct.leave-confirm, 0); }
+                        }
+                    }
+                }
+            }
+            asking := Asking {
+                data: root.data;
+                fits: root.fits;
+                press(act, row) => { root.press(act, row); }
+                edited(field, text) => { root.edited(field, text); }
+            }
+        }
+    }
+    if root.data.picking: SkillPicker {
+        x: Math.max(0px, Math.min(90px, root.width - self.width));
+        y: Math.max(0px, root.height - asking.height - self.height - 8px);
+        width: Math.min(340px, root.width);
+        height: Math.min(410px, root.height - asking.height - 8px);
+        data: root.data;
+        press(act, row) => { root.press(act, row); }
+        edited(field, text) => { root.edited(field, text); }
+    }
+}
+
+// The launch screen's chat, which belongs to no film: the chats there are
+// beside the one that is read.
+export component TalkPanel inherits Rectangle {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+
+    border-radius: 18px;
+    background: Theme.launch-panel;
+    clip: true;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: I18n.t("talk.title");
+                    color: Theme.fg;
+                    font-size: 18px;
+                    font-weight: 700;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+                Text {
+                    text: I18n.t("talk.hint");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+            }
+            if root.data.about-skill != "": VerticalLayout {
+                alignment: center;
+                Button {
+                    label: I18n.t("talk.readWhole");
+                    clicked => { root.press(MakeAct.skill-whole, 0); }
+                }
+            }
+            if root.data.about-skill != "" && root.data.skill-changed: VerticalLayout {
+                alignment: center;
+                Button {
+                    label: I18n.t("talk.skillEarlier");
+                    clicked => { root.press(MakeAct.skill-back, 0); }
+                }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 14px;
+            VerticalLayout {
+                width: Math.max(140px, Math.min(200px, root.width * 0.24));
+                spacing: 8px;
+                Button {
+                    glyph: Glyph.plus;
+                    label: I18n.t("talk.new");
+                    clicked => { root.press(MakeAct.talk-new, 0); }
+                }
+                PaneScroll {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 2px;
+                        for talk[row] in root.data.talks: Rectangle {
+                            height: 48px;
+                            border-radius: 9px;
+                            background: talk.current ? Theme.launch-field
+                                : over.has-hover ? Theme.launch-raised : Colors.transparent;
+                            accessible-role: button;
+                            accessible-label: talk.title;
+                            accessible-action-default => { root.press(MakeAct.talk-open, row); }
+                            over := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.press(MakeAct.talk-open, row); }
+                            }
+                            VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 18px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: talk.title;
+                                    color: Theme.fg;
+                                    font-size: Theme.fs;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                }
+                                Text {
+                                    text: talk.writing ? I18n.t("talk.writing") : talk.when;
+                                    color: talk.writing ? Theme.accent : Theme.fg-muted;
+                                    font-size: Theme.fs-sm;
+                                    overflow: elide;
+                                    min-width: 0px;
+                                }
+                            }
+                            if talk.unread: Rectangle {
+                                x: parent.width - 15px;
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: Theme.accent;
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: 1px;
+                background: Theme.line;
+            }
+            ChatView {
+                horizontal-stretch: 1;
+                data: root.data;
+                empty: I18n.t("talk.empty");
+                fits: Math.floor((root.width * 0.74 - 340px) / 156px);
+                press(act, row) => { root.press(act, row); }
+                edited(field, text) => { root.edited(field, text); }
+            }
+        }
+    }
+}

@@ -80,11 +80,6 @@ component TrendRow inherits SceneRow {
                 overflow: elide;
                 min-width: 0px;
             }
-            if root.reel.why != "": Words {
-                text: root.reel.why;
-                color: Theme.fg;
-                font-size: Theme.fs-sm;
-            }
             Row {
                 Button {
                     glyph: Glyph.link;
@@ -509,7 +504,7 @@ component TrendCard inherits Rectangle {
             }
             told := TouchArea { }
             // The card has room for a few words; here is all of it.
-            Tip { text: "@" + root.reel.owner + "\n" + root.reel.why; active: told.has-hover; }
+            Tip { text: "@" + root.reel.owner + "\n" + root.reel.title; active: told.has-hover; }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -539,8 +534,6 @@ export component TrendsPanel inherits Rectangle {
     callback edited(field: MakeField, text: string);
     callback chose(pick: MakePick, index: int);
     property <bool> idle: root.data.trends-doing == "";
-    /// All Claude said is shown, rather than the gist.
-    property <bool> whole;
 
     border-radius: 18px;
     background: Theme.launch-panel;
@@ -627,56 +620,6 @@ export component TrendsPanel inherits Rectangle {
             if !root.on-accounts && root.data.trends.length == 0: Words {
                 text: I18n.t1("trends.weekHint", root.data.trends-wanted);
             }
-            if !root.on-accounts && root.data.trends.length > 0 && root.data.trends-summary == "" && root.idle: Row {
-                Button {
-                    glyph: Glyph.sparkle;
-                    label: I18n.t("trends.studyNow");
-                    clicked => { root.press(MakeAct.trends-study, 0); }
-                }
-            }
-            if !root.on-accounts && root.data.trends-summary != "" && !root.whole: Rectangle {
-                background: Theme.field;
-                border-radius: 8px;
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 6px;
-                    Text {
-                        text: I18n.t("trends.aboutWeek");
-                        color: Theme.accent;
-                        font-size: Theme.fs;
-                        font-weight: 700;
-                    }
-                    Words {
-                        horizontal-stretch: 1;
-                        text: root.data.trends-summary;
-                        color: Theme.fg;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Button {
-                            glyph: Glyph.sparkle;
-                            label: I18n.t("trends.details");
-                            clicked => { root.whole = true; }
-                        }
-                    }
-                }
-            }
-            if !root.on-accounts && root.data.trends-summary != "" && root.whole: VerticalLayout {
-                spacing: 8px;
-                StudyBox {
-                    summary: root.data.trends-summary;
-                    works: root.data.trends-works;
-                    ideas: root.data.trends-ideas;
-                    hint: I18n.t("trends.studyHint");
-                }
-                Row {
-                    Button {
-                        label: I18n.t("common.close");
-                        clicked => { root.whole = false; }
-                    }
-                }
-            }
-
             if !root.on-accounts: grid := Rectangle {
                 property <length> gap: 14px;
                 property <int> cols: Math.max(1, Math.floor((self.width + self.gap) / (196px + self.gap)));
@@ -818,19 +761,6 @@ export component TrendsPage inherits Rectangle {
                 if root.data.trends-found != "": Words {
                     text: root.data.trends-found;
                     font-size: Theme.fs-sm;
-                }
-                if root.data.trends.length > 0 && root.data.trends-summary == "" && root.idle: Row {
-                    Button {
-                        glyph: Glyph.sparkle;
-                        label: I18n.t("trends.studyNow");
-                        clicked => { root.press(MakeAct.trends-study, 0); }
-                    }
-                }
-                if root.data.trends-summary != "": StudyBox {
-                    summary: root.data.trends-summary;
-                    works: root.data.trends-works;
-                    ideas: root.data.trends-ideas;
-                    hint: I18n.t("trends.studyHint");
                 }
                 VerticalLayout {
                     for clip[row] in root.data.trends: TrendRow {
