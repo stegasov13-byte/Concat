@@ -1,11 +1,20 @@
 {
   "ru": [
-    "Язык меняется кнопкой наверху, рядом с настройками"
+    "Тренды: самые просматриваемые ролики со всего мира за сегодня, 2 дня или неделю, без списка каналов.",
+    "Тренды: можно выбрать, от скольких просмотров показывать, и оставить только ролики с пометкой ИИ.",
+    "Голосовой ввод: видно, что вас слышно, и текст появляется уже во время речи.",
+    "Голосовой ввод понимает немецкие вставки в русской речи, если скачана быстрая модель."
   ],
   "de": [
-    "Sprache über den Knopf oben wechseln, neben den Einstellungen"
+    "Trends: die meistgesehenen Clips aus aller Welt von heute, aus 2 Tagen oder einer Woche, ohne Kanalliste.",
+    "Trends: Du wählst, ab wie vielen Aufrufen, und ob nur Clips mit KI-Hinweis.",
+    "Spracheingabe: Du siehst, dass du gehört wirst, und der Text erscheint schon beim Sprechen.",
+    "Die Spracheingabe versteht mehrere Sprachen gemischt, wenn das schnelle Modell geladen ist."
   ],
   "en": [
-    "The language changes with a button at the top, beside the settings"
+    "Trends: the most watched clips from the whole world of today, 2 days or a week, without a list of channels.",
+    "Trends: choose from how many views on, and whether only clips labelled AI.",
+    "Voice input: you can see that you are heard, and the text appears while you speak.",
+    "Voice input understands languages mixed, once the fast model is downloaded."
   ]
 }
