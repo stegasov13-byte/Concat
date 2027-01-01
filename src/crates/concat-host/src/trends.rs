@@ -27,8 +27,9 @@ fn base() -> String {
 
 /// Reads the clips of Instagram's own trending topics.
 const TRENDING: &str = "s_actors~instagram-trending-reels";
-/// Looks clips up by what they are about.
-const SEARCH: &str = "deepmine~instagram-reels-search";
+/// Looks clips up by what they are about, and knows which of them Instagram
+/// says were made with AI. What its filters leave out costs nothing.
+const SEARCH: &str = "automation_craft~instagram-search-scraper";
 /// Reads a channel's clips, and how many follow it. Instagram lists them by
 /// day alone, so the strongest are only known once all were read.
 const READER: &str = "deepmine~instagram-reels-scraper";
@@ -41,7 +42,10 @@ const SHARES: &str = "data-slayer~instagram-profile-reels";
 /// What Apify takes in dollars without a subscription, which is the most:
 /// for a clip from each of them.
 const TRENDING_EACH: f64 = 0.00064;
-const SEARCH_EACH: f64 = 0.00065;
+const SEARCH_EACH: f64 = 0.00051;
+/// For a word that brought anything, and for starting it.
+const WORD_EACH: f64 = 0.00042;
+const SEARCH_START: f64 = 0.0075;
 const READER_EACH: f64 = 0.00008;
 const SHARES_EACH: f64 = 0.0025;
 /// What a clip is taken to cost when Apify does not say.
@@ -51,63 +55,181 @@ const START: f64 = 0.006;
 /// Apify starts nothing for less.
 const LEAST: f64 = 0.01;
 
-/// What is looked up: the kinds of clips that can be made with AI. The
-/// world's most watched are mostly sport and people showing themselves.
-const KINDS: [&str; 14] = [
+/// What is looked up, in the languages most is published in. One run is over
+/// early when too many words after another bring nothing, so there are
+/// several, and what brings most stands first.
+const WITH_AI: [&str; 30] = [
+    "ai video",
     "ai animation",
     "ai film",
-    "ai video",
+    "ai generated",
+    "ai art",
+    "ai short film",
+    "made with ai",
+    "ai story",
+    "ai cat",
+    "ai funny",
+    "ai movie",
+    "ai character",
+    "veo 3",
+    "sora",
+    "kling ai",
+    "seedance",
+    "runway ai",
+    "midjourney",
+    "higgsfield",
     "ai commercial",
-    "3d animation",
+    "ai cartoon",
+    "ai horror",
+    "ai baby",
+    "ai music video",
+    "ki video",
+    "ki film",
+    "video ia",
+    "inteligencia artificial",
+    "нейросеть",
+    "ии видео",
+];
+const ABOUT_LIFE: [&str; 30] = [
+    "funny",
+    "comedy",
+    "skit",
+    "relatable",
+    "pov",
+    "couple",
+    "love story",
+    "relationship",
+    "marriage",
+    "family",
+    "mom",
+    "dad",
+    "friends",
+    "school",
+    "office",
+    "story time",
+    "plot twist",
+    "drama",
+    "sad story",
+    "motivation",
+    "humor",
+    "comedia",
+    "lustig",
+    "beziehung",
+    "liebe",
+    "юмор",
+    "отношения",
+    "amor",
+    "humour",
+    "komedi",
+];
+const ABOUT_FILM: [&str; 30] = [
+    "animation",
     "cartoon",
-    "animated story",
+    "3d animation",
     "anime",
     "short film",
-    "comedy skit",
+    "animated story",
+    "cinematic",
+    "movie scene",
+    "fantasy",
+    "horror",
+    "funny animals",
+    "cat",
+    "dog",
+    "talking animals",
+    "fairy tale",
+    "dragon",
+    "robot",
+    "superhero",
+    "satisfying",
+    "magic",
     "funny commercial",
     "creative ad",
-    "ki video",
     "kurzfilm",
+    "zeichentrick",
+    "werbung",
+    "мультик",
+    "короткометражка",
+    "cortometraje",
+    "dessin animé",
+    "animação",
 ];
 /// Out of how many days the clips may be: today, two days, a week.
 pub const SPANS: [i64; 3] = [1, 2, 7];
 
-/// Fewer views than this is no trend: for one of the kinds, and for the
-/// whole world, where more are seen. What is out since yesterday had less
-/// time to be.
-fn least_seen(days: i64) -> (u64, u64) {
-    match days {
-        ..=1 => (10_000, 50_000),
-        2 => (25_000, 100_000),
-        _ => (100_000, 300_000),
-    }
-}
+/// From how many views on a clip may count: the choices.
+pub const LEASTS: [u64; 5] = [10_000, 50_000, 100_000, 300_000, 1_000_000];
 /// How many clips one channel may have among those Claude chooses from.
 const OF_ONE: usize = 2;
+
+/// What is looked for.
+#[derive(Clone, Copy, Debug)]
+pub struct Search {
+    /// How many trends the list is to have at most.
+    pub wanted: usize,
+    /// Out of how many days, one of [`SPANS`].
+    pub days: i64,
+    /// From how many views on.
+    pub least: u64,
+    /// Only what Instagram itself says was made with AI.
+    pub marked: bool,
+}
 
 /// How much is looked for, for a list of so many trends: fewer of them need
 /// fewer to choose from, and each that is read costs.
 struct Reach {
-    /// Asked for of the kinds, and of the whole world.
-    search: usize,
+    /// The words of each run, how many clips a word may bring, and how many
+    /// the run.
+    runs: [(&'static [&'static str], usize, usize); 3],
+    /// Asked for of the whole world's topics, where nobody is told what was
+    /// made with AI.
     trending: usize,
     /// How many Claude chooses from, and how many of them at most were
-    /// looked up.
+    /// looked up as made with AI.
     pool: usize,
     looked_up: usize,
 }
 
 impl Reach {
-    fn of(top: usize) -> Reach {
+    fn of(top: usize, marked: bool) -> Reach {
         let top = top.clamp(TOPS[0], TOPS[3]);
         let pool = 10 + 2 * top;
+        let share = |whole: usize| (whole * top / TOPS[3]).max(10);
+        let (ai, others) = if marked {
+            ((3, 70), (1, 25))
+        } else {
+            ((2, 45), (2, 30))
+        };
         Reach {
-            search: 50 + 10 * top,
-            trending: 20 + 4 * top,
+            runs: [
+                (&WITH_AI, ai.0, share(ai.1)),
+                (&ABOUT_FILM, others.0, share(others.1)),
+                (&ABOUT_LIFE, others.0, share(others.1)),
+            ],
+            trending: if marked { 0 } else { share(30) },
             pool,
             looked_up: pool * 7 / 10,
         }
     }
+
+    /// What it costs at most, in dollars.
+    fn cost(&self) -> f64 {
+        let words: f64 = self
+            .runs
+            .iter()
+            .map(|(words, _, most)| word_price(words.len(), *most))
+            .sum();
+        let topics = match self.trending {
+            0 => 0.0,
+            most => price(most, TRENDING_EACH),
+        };
+        words + topics
+    }
+}
+
+/// What looking so many `words` up costs at most, for so many `clips`.
+fn word_price(words: usize, clips: usize) -> f64 {
+    SEARCH_START + words as f64 * WORD_EACH + clips as f64 * SEARCH_EACH
 }
 
 /// How many of a channel's clips are read, the newest.
@@ -173,6 +295,8 @@ pub struct Clip {
     pub kind: String,
     /// What holds the viewer, in a few words.
     pub title: String,
+    /// Instagram says it was made with AI.
+    pub ai: bool,
 }
 
 /// What the week's clips have in common, as Claude sees it.
@@ -282,6 +406,10 @@ pub struct Trends {
     pub days: i64,
     /// Out of how many days these are.
     pub top_days: i64,
+    /// From how many views on the next ones count, one of [`LEASTS`].
+    pub least: u64,
+    /// The next ones are to be marked as made with AI.
+    pub marked: bool,
     /// What they have in common.
     pub study: Study,
     /// The day they were found.
@@ -303,6 +431,8 @@ impl Default for Trends {
             wanted: TOPS[3],
             days: SPANS[2],
             top_days: SPANS[2],
+            least: LEASTS[3],
+            marked: false,
             study: Study::default(),
             found: String::new(),
             // What Apify gives away every month.
@@ -372,10 +502,19 @@ impl Trends {
         self.spent = (self.spent - reserved + cost).max(0.0);
     }
 
+    /// What is looked for next.
+    pub fn search(&self) -> Search {
+        Search {
+            wanted: self.wanted,
+            days: self.days,
+            least: self.least,
+            marked: self.marked,
+        }
+    }
+
     /// The most that looking for the week's clips costs.
     pub fn find_cost(&self) -> f64 {
-        let reach = Reach::of(self.wanted);
-        price(reach.search, SEARCH_EACH) + price(reach.trending, TRENDING_EACH)
+        Reach::of(self.wanted, self.marked).cost()
     }
 }
 
@@ -704,8 +843,12 @@ fn rows(key: &str, list: &str) -> Result<Vec<Value>, TrendError> {
 /// The clip in a row; nothing when the row is of something else. Each of
 /// those asked has names of its own for the same.
 fn clip(row: &Value) -> Option<Clip> {
-    let link = row["reelUrl"].as_str()?;
+    let link = row["reelUrl"].as_str().or(row["url"].as_str())?;
     if !link.starts_with("https://www.instagram.com/") {
+        return None;
+    }
+    // The list says what became of each word, too.
+    if row["type"].as_str().is_some_and(|kind| kind != "reel") {
         return None;
     }
     let text = |fields: &[&str]| {
@@ -717,7 +860,10 @@ fn clip(row: &Value) -> Option<Clip> {
     };
     let count = |fields: &[&str]| fields.iter().find_map(|field| row[*field].as_u64());
     Some(Clip {
-        owner: text(&["ownerUsername", "authorUsername"]).to_lowercase(),
+        owner: row["owner"]["username"]
+            .as_str()
+            .map_or_else(|| text(&["ownerUsername", "authorUsername"]), str::to_owned)
+            .to_lowercase(),
         day: text(&["postedAt"]).get(..10).unwrap_or_default().to_owned(),
         caption: text(&["caption"]),
         views: count(&["plays", "playCount"]),
@@ -731,8 +877,23 @@ fn clip(row: &Value) -> Option<Clip> {
         followers: count(&["profileFollowers", "authorFollowers"]),
         cover: text(&["coverUrl", "cover", "thumbnailUrl", "displayUrl"]),
         video: text(&["videoUrl"]),
+        ai: marked(&row["aiLabel"]),
         ..Clip::default()
     })
+}
+
+/// Whether `label`, what Instagram says of AI, says anything.
+fn marked(label: &Value) -> bool {
+    match label {
+        Value::Null => false,
+        Value::Bool(made) => *made,
+        Value::String(said) => {
+            !["", "none", "false", "no"].contains(&said.trim().to_lowercase().as_str())
+        }
+        Value::Array(said) => !said.is_empty(),
+        Value::Object(said) => !said.is_empty(),
+        Value::Number(_) => true,
+    }
 }
 
 /// What a clip is called in its link.
@@ -810,83 +971,13 @@ fn best(clips: Vec<Clip>, begins: &str, most: usize, beside: Vec<Clip>) -> Vec<C
     chosen
 }
 
-/// Looks for clips of the last `days` to choose from, those of the kinds that can
-/// be made with AI before what the whole world watched most, and puts their
-/// covers into `folder`. As many as a list of `wanted` needs. The clips
-/// themselves stay where they are.
-pub fn find(
-    key: &str,
-    wanted: usize,
-    days: i64,
-    folder: &Path,
-    cancel: &AtomicBool,
-) -> Outcome<Vec<Clip>> {
-    let reach = Reach::of(wanted);
-    let (of_kind, of_world) = least_seen(days);
-    let begins = days_ago(days);
-    // A few older ones do no harm to a week; whoever asks for today wants
-    // none of them.
-    let recent = |mut found: Vec<Clip>| {
-        if days < SPANS[2] {
-            found.retain(|clip| clip.day >= begins);
-        }
-        found
-    };
-    let mut out = clips(run(
-        key,
-        SEARCH,
-        &json!({
-            "keywords": KINDS,
-            "maxResultsPerKeyword": 30,
-            "maxResults": reach.search,
-            "maxAgeDays": days,
-            "minPlays": of_kind,
-            "sortBy": "most_viewed",
-        }),
-        price(reach.search, SEARCH_EACH),
-        cancel,
-    ));
-    out.found = out
-        .found
-        .map(|found| best(recent(found), &begins, reach.looked_up, Vec::new()));
-    let more = match &out.found {
-        Ok(_) => true,
-        // The other would only fail as this one did.
-        Err(TrendError::BadKey | TrendError::NoMoney | TrendError::Cancelled) => false,
-        Err(error) => {
-            log::warn!("trends: looking kinds up brought nothing: {error:?}");
-            true
-        }
-    };
-    if more && !cancel.load(Ordering::Relaxed) {
-        let world = clips(run(
-            key,
-            TRENDING,
-            &json!({
-                // It knows no two days; the third is left out below.
-                "postedWithin": match days {
-                    ..=1 => "24 hours",
-                    2 => "3 days",
-                    _ => "7 days",
-                },
-                "sortBy": "plays",
-                "minPlays": of_world,
-                "maxReels": reach.trending,
-                // One thing everybody films would fill the list.
-                "maxReelsPerTopic": 5,
-            }),
-            price(reach.trending, TRENDING_EACH),
-            cancel,
-        ));
-        out.cost += world.cost;
-        match world.found {
-            Ok(others) => {
-                let kinds = out.found.unwrap_or_default();
-                out.found = Ok(best(recent(others), &begins, reach.pool, kinds));
-            }
-            Err(error) => log::warn!("trends: the topics brought nothing: {error:?}"),
-        }
-    }
+/// Looks for the clips of the whole world that were seen most, as `search`
+/// has it, and puts their covers into `folder`. They come seen most first.
+/// The clips themselves stay where they are.
+pub fn find(key: &str, search: &Search, folder: &Path, cancel: &AtomicBool) -> Outcome<Vec<Clip>> {
+    let mut out = look_up(search, &|actor, input, most| {
+        run(key, actor, input, most, cancel)
+    });
     out.found = out.found.map(|mut found| {
         // Four at a time, or fifty covers take their while.
         for some in found.chunks_mut(4) {
@@ -899,6 +990,123 @@ pub fn find(
         found
     });
     out
+}
+
+/// An actor at work: its name, what it is given, and the most it may cost.
+type Worker<'a> = &'a (dyn Fn(&str, &Value, f64) -> Outcome<Vec<Value>> + Sync);
+
+/// The clips `search` is after, without their covers.
+fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
+    let reach = Reach::of(search.wanted, search.marked);
+    let begins = days_ago(search.days);
+    let mut asked: Vec<(&str, Value, f64)> = reach
+        .runs
+        .iter()
+        .map(|(words, of_each, most)| {
+            let input = json!({
+                "searchTypes": ["reels"],
+                "keywords": words,
+                "maxResultsPerKeyword": of_each,
+                "maxResults": most,
+                "sortBy": "mostPlayed",
+                "postedSince": begins,
+                "minPlays": search.least,
+                "includeDetails": true,
+                "maxRunSeconds": 900,
+            });
+            (SEARCH, input, word_price(words.len(), *most))
+        })
+        .collect();
+    if reach.trending > 0 {
+        let input = json!({
+            // It knows no two days; the third is left out below.
+            "postedWithin": match search.days {
+                ..=1 => "24 hours",
+                2 => "3 days",
+                _ => "7 days",
+            },
+            "sortBy": "plays",
+            "minPlays": search.least,
+            "maxReels": reach.trending,
+            // One thing everybody films would fill the list.
+            "maxReelsPerTopic": 5,
+        });
+        asked.push((TRENDING, input, price(reach.trending, TRENDING_EACH)));
+    }
+    // All at once, or it takes as long as all of them together.
+    let came: Vec<Outcome<Vec<Clip>>> = std::thread::scope(|scope| {
+        let at_work: Vec<_> = asked
+            .iter()
+            .map(|(actor, input, most)| scope.spawn(move || clips(work(actor, input, *most))))
+            .collect();
+        at_work
+            .into_iter()
+            .zip(&asked)
+            .map(|(one, (_, _, most))| {
+                one.join()
+                    .unwrap_or_else(|_| Outcome::none(TrendError::Failed(String::new()), *most))
+            })
+            .collect()
+    });
+    let cost = came.iter().map(|one| one.cost).sum();
+    let whole = came.iter().all(|one| one.whole);
+    let mut with_ai = Vec::new();
+    let mut others = Vec::new();
+    let mut wrong: Option<TrendError> = None;
+    for (at, one) in came.into_iter().enumerate() {
+        match one.found {
+            Ok(found) => {
+                log::info!("trends: run {at} brought {} clips", found.len());
+                for clip in found {
+                    if clip.day < begins
+                        || clip.views.is_none_or(|views| views < search.least)
+                        || (search.marked && !clip.ai)
+                    {
+                        continue;
+                    }
+                    if clip.ai || at == 0 {
+                        with_ai.push(clip);
+                    } else {
+                        others.push(clip);
+                    }
+                }
+            }
+            Err(error) => {
+                log::warn!("trends: run {at} brought nothing: {error:?}");
+                // That one of them found nothing says less than the others.
+                if !matches!(wrong, Some(ref held) if !matches!(held, TrendError::Nothing(_))) {
+                    wrong = Some(error);
+                }
+            }
+        }
+    }
+    let stopped = wrong == Some(TrendError::Cancelled);
+    let first = if search.marked {
+        reach.pool
+    } else {
+        reach.looked_up
+    };
+    let mut found = best(
+        others,
+        &begins,
+        reach.pool,
+        best(with_ai, &begins, first, Vec::new()),
+    );
+    found.sort_by_key(|clip| std::cmp::Reverse(clip.views.unwrap_or(0)));
+    Outcome {
+        found: if stopped {
+            Err(TrendError::Cancelled)
+        } else if found.is_empty() {
+            Err(match wrong {
+                Some(error) if !matches!(error, TrendError::Nothing(_)) => error,
+                _ => TrendError::NoneFit,
+            })
+        } else {
+            Ok(found)
+        },
+        cost,
+        whole,
+    }
 }
 
 /// The week's list out of `clips`, `wanted` at most: those with a number in `fit`, or the
@@ -1304,7 +1512,13 @@ mod tests {
         assert!((wish.cost() - 0.4).abs() < 1e-9);
         wish.sent = true;
         assert!((wish.each() - 0.336).abs() < 1e-9);
-        assert!((Trends::default().find_cost() - 0.2385).abs() < 1e-9);
+        let most = Trends::default().find_cost();
+        assert!(most < 0.15, "{most}");
+        let marked = Trends {
+            marked: true,
+            ..Trends::default()
+        };
+        assert!(marked.find_cost() < 0.15);
         // A shorter list costs less than half as much.
         let few = Trends {
             wanted: 5,
@@ -1392,57 +1606,119 @@ mod tests {
         assert_eq!(keep(all, None, 3).len(), 3);
     }
 
+    /// A row as the one that looks words up gives it.
+    fn row(code: &str, day: &str, plays: u64, label: Value) -> Value {
+        json!({ "type": "reel", "url": format!("https://www.instagram.com/reel/{code}/"),
+                "owner": { "username": code }, "postedAt": format!("{day}T15:52:19.000Z"),
+                "playCount": plays, "durationSeconds": 5.4, "aiLabel": label,
+                "coverUrl": "https://x.cdninstagram.com/a.jpg" })
+    }
+
+    fn brought(rows: Vec<Value>) -> Outcome<Vec<Value>> {
+        Outcome {
+            found: Ok(rows),
+            cost: 0.01,
+            whole: true,
+        }
+    }
+
     #[test]
-    fn the_week_is_filled_up_from_elsewhere() {
+    fn the_worlds_most_watched_come_most_watched_first() {
         let day = today();
-        let there = apify(vec![
-            (201, state("SUCCEEDED", 1)),
-            (
-                200,
-                json!([{ "reelUrl": "https://www.instagram.com/reel/a/", "authorUsername": "Wer",
-                         "postedAt": day, "plays": 400_000, "durationSeconds": 9.5 }]),
-            ),
-            (201, state("SUCCEEDED", 1)),
-            (
-                200,
-                json!([{ "reelUrl": "https://www.instagram.com/reel/b/", "ownerUsername": "du",
-                         "postedAt": day, "plays": 900_000 }]),
-            ),
-        ]);
-        let folder = std::env::temp_dir().join("concat-trends-none");
-        let out = find("k", 20, 7, &folder, &AtomicBool::new(false));
-        let asked = there.join().expect("asked");
-        let top = out.found.expect("clips");
-        let owners: Vec<&str> = top.iter().map(|clip| clip.owner.as_str()).collect();
-        assert_eq!(owners, ["wer", "du"]);
-        assert!(asked[0].contains("deepmine") && asked[0].contains("\"maxAgeDays\":7"));
-        assert!(asked[2].contains("\"postedWithin\":\"7 days\""));
+        let asked = std::sync::Mutex::new(Vec::new());
+        let search = Trends::default().search();
+        let out = look_up(&search, &|actor, input, most| {
+            asked
+                .lock()
+                .expect("asked")
+                .push((actor.to_owned(), input.clone(), most));
+            if actor == TRENDING {
+                return brought(vec![
+                    json!({ "reelUrl": "https://www.instagram.com/reel/d/", "ownerUsername": "du",
+                            "postedAt": day, "plays": 900_000 }),
+                ]);
+            }
+            brought(match input["keywords"][0].as_str() {
+                Some("ai video") => vec![
+                    row("a", &day, 400_000, json!("AI info")),
+                    row("klein", &day, 70_000, Value::Null),
+                    row("alt", &days_ago(9), 5_000_000, Value::Null),
+                    json!({ "type": "keyword", "url": "https://www.instagram.com/x/" }),
+                ],
+                Some("animation") => vec![row("b", &day, 2_000_000, Value::Null)],
+                _ => vec![row("a", &day, 400_000, json!("AI info"))],
+            })
+        });
+        let found = out.found.expect("clips");
+        let owners: Vec<&str> = found.iter().map(|clip| clip.owner.as_str()).collect();
+        assert_eq!(owners, ["b", "du", "a"]);
+        assert!(found[2].ai && !found[0].ai);
+        assert!((out.cost - 0.04).abs() < 1e-9);
+        let asked = asked.into_inner().expect("asked");
+        assert_eq!(asked.len(), 4);
+        for (actor, input, most) in &asked {
+            assert_eq!(input["minPlays"], 300_000);
+            assert!(*most < 0.06);
+            if actor == SEARCH {
+                assert_eq!(input["postedSince"], days_ago(7));
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_is_marked_when_that_is_wanted() {
+        let day = today();
+        let mut search = Trends::default().search();
+        search.marked = true;
+        let out = look_up(&search, &|actor, _, _| {
+            assert_ne!(actor, TRENDING);
+            brought(vec![
+                row("a", &day, 400_000, json!({ "text": "AI info" })),
+                row("b", &day, 900_000, Value::Null),
+                row("c", &day, 800_000, json!(false)),
+            ])
+        });
+        let found = out.found.expect("clips");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].owner, "a");
+        let none = look_up(&search, &|_, _, _| {
+            brought(vec![row("b", &day, 900_000, Value::Null)])
+        });
+        assert_eq!(none.found, Err(TrendError::NoneFit));
+    }
+
+    #[test]
+    fn a_wrong_key_is_told_and_one_that_fails_stops_nobody() {
+        let search = Trends::default().search();
+        let out = look_up(&search, &|_, _, _| Outcome::none(TrendError::BadKey, 0.0));
+        assert_eq!(out.found, Err(TrendError::BadKey));
+        let day = today();
+        let out = look_up(&search, &|actor, _, _| {
+            if actor == TRENDING {
+                brought(vec![row("a", &day, 400_000, Value::Null)])
+            } else {
+                Outcome::none(TrendError::Failed("away".into()), 0.0)
+            }
+        });
+        assert_eq!(out.found.map(|found| found.len()), Ok(1));
     }
 
     #[test]
     fn whoever_asks_for_two_days_gets_nothing_older() {
-        let row = |code: &str, day: String| {
-            json!({ "reelUrl": format!("https://www.instagram.com/reel/{code}/"),
-                    "authorUsername": code, "ownerUsername": code, "postedAt": day,
-                    "plays": 400_000 })
-        };
-        let there = apify(vec![
-            (201, state("SUCCEEDED", 1)),
-            (200, json!([row("neu", today()), row("alt", days_ago(3))])),
-            (201, state("SUCCEEDED", 1)),
-            (
-                200,
-                json!([row("zwei", days_ago(2)), row("drei", days_ago(3))]),
-            ),
-        ]);
-        let folder = std::env::temp_dir().join("concat-trends-none");
-        let out = find("k", 20, 2, &folder, &AtomicBool::new(false));
-        let asked = there.join().expect("asked");
-        let top = out.found.expect("clips");
-        let owners: Vec<&str> = top.iter().map(|clip| clip.owner.as_str()).collect();
-        assert_eq!(owners, ["neu", "zwei"]);
-        assert!(asked[0].contains("\"maxAgeDays\":2") && asked[0].contains("\"minPlays\":25000"));
-        assert!(asked[2].contains("\"postedWithin\":\"3 days\""));
+        let mut search = Trends::default().search();
+        search.days = 2;
+        let out = look_up(&search, &|actor, input, _| {
+            if actor == TRENDING {
+                assert_eq!(input["postedWithin"], "3 days");
+            }
+            brought(vec![
+                row("zwei", &days_ago(2), 400_000, Value::Null),
+                row("drei", &days_ago(3), 400_000, Value::Null),
+            ])
+        });
+        let found = out.found.expect("clips");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].owner, "zwei");
     }
 
     #[test]
