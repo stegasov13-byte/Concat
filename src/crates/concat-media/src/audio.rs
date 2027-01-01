@@ -1402,23 +1402,47 @@ fn run_mix(
 /// asked, and a second pass would cost time and a generation of quality.
 /// The result ends with the shorter of the two.
 pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
+    mux_tagged(video, Some(audio), output, &[])
+}
+
+/// [`mux`] with `tags` as the output's metadata - neither input's is
+/// carried over - and with no sound at all where `audio` is `None`.
+pub fn mux_tagged(
+    video: &Path,
+    audio: Option<&Path>,
+    output: &Path,
+    tags: &[(&str, &str)],
+) -> Result<()> {
     ffi::init();
     let video_in = ffmpeg::format::input(video).map_err(|error| ffi::fail("open", video, error))?;
-    let audio_in = ffmpeg::format::input(audio).map_err(|error| ffi::fail("open", audio, error))?;
+    let audio_in = match audio {
+        Some(audio) => Some((
+            ffmpeg::format::input(audio).map_err(|error| ffi::fail("open", audio, error))?,
+            audio,
+        )),
+        None => None,
+    };
     let video_stream = video_in
         .streams()
         .best(ffmpeg::media::Type::Video)
         .ok_or_else(|| Error::NoVideoStream {
             path: video.to_path_buf(),
         })?;
-    let audio_stream = audio_in
-        .streams()
-        .best(ffmpeg::media::Type::Audio)
-        .ok_or_else(|| Error::NoAudioStream {
-            path: audio.to_path_buf(),
-        })?;
+    let audio_stream = match &audio_in {
+        Some((input, audio)) => Some(
+            input
+                .streams()
+                .best(ffmpeg::media::Type::Audio)
+                .ok_or_else(|| Error::NoAudioStream {
+                    path: audio.to_path_buf(),
+                })?,
+        ),
+        None => None,
+    };
     let (video_index, video_tb) = (video_stream.index(), video_stream.time_base());
-    let (audio_index, audio_tb) = (audio_stream.index(), audio_stream.time_base());
+    let sound = audio_stream
+        .as_ref()
+        .map(|stream| (stream.index(), stream.time_base()));
 
     let mut out =
         ffmpeg::format::output(output).map_err(|error| ffi::fail("create", output, error))?;
@@ -1435,12 +1459,12 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
             stream.metadata_mut().set("alpha_mode", mode);
         }
     }
-    {
+    if let Some(audio_stream) = &audio_stream {
         let mut stream = out
             .add_stream(encoder::find(ffmpeg::codec::Id::None))
             .map_err(|error| ffi::fail("add stream", output, error))?;
         stream.set_parameters(audio_stream.parameters());
-        stream.set_time_base(audio_tb);
+        stream.set_time_base(audio_stream.time_base());
         // The sound's tag is the one its own container gave it - a WAV's
         // 0x0001 for PCM - which another container's muxer may refuse, as
         // MOV's does. Nought leaves the tag to the output's muxer, which
@@ -1450,6 +1474,12 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
         // outlives this block; its codecpar is allocated by add_stream.
         unsafe {
             (*(*stream.as_mut_ptr()).codecpar).codec_tag = 0;
+        }
+    }
+    if !tags.is_empty() {
+        let mut metadata = out.metadata_mut();
+        for (name, value) in tags {
+            metadata.set(name, value);
         }
     }
     // The index up front, as the picture's own file had it - but not for
@@ -1466,11 +1496,6 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
         .stream(0)
         .map(|stream| stream.time_base())
         .unwrap_or(video_tb);
-    let out_audio_tb = out
-        .stream(1)
-        .map(|stream| stream.time_base())
-        .unwrap_or(audio_tb);
-
     // Whichever stream's next packet is due sooner goes next. The
     // interleaver only orders what it has been handed, and handing it one
     // packet from each in turn let the denser stream fall behind: at 30 fps
@@ -1480,10 +1505,18 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
     // held under the rest of the sound - issue #112. Ordering by due time
     // keeps the two abreast however their packet rates compare, and in
     // seconds rather than ticks, since the two files' time bases differ.
-    let mut feeds = [
-        Feed::new(video_in, video_index, video_tb, out_video_tb, 0, video),
-        Feed::new(audio_in, audio_index, audio_tb, out_audio_tb, 1, audio),
-    ];
+    let mut feeds = vec![Feed::new(
+        video_in,
+        video_index,
+        video_tb,
+        out_video_tb,
+        0,
+        video,
+    )];
+    if let (Some((input, audio)), Some((index, from))) = (audio_in, sound) {
+        let to = out.stream(1).map_or(from, |stream| stream.time_base());
+        feeds.push(Feed::new(input, index, from, to, 1, audio));
+    }
     loop {
         for feed in &mut feeds {
             feed.fill()?;
