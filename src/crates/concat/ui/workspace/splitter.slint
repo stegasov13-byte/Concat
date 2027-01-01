@@ -9,8 +9,8 @@ import { Theme } from "../theme/theme.slint";
 // have their own edges; a third line permanently between them is just noise.
 // What appears is the full length of the gutter, not a short grip in the
 // middle of it — a nub says "grab me here", and the whole edge is draggable.
-// Lime, like the active tools and the selection: grabbing a divider is an
-// action, and actions read lime everywhere else in the app.
+// Turquoise, like the active tools and the selection: grabbing a divider is an
+// action, and actions read turquoise everywhere else in the app.
 //
 // Both report a delta in pixels from where the pointer went down and leave the
 // arithmetic to the workspace, because a handle cannot know what its
@@ -102,8 +102,8 @@ export component RowSplitter inherits Rectangle {
 // The difference is that this one is always drawn: the gutter splitters can
 // stay invisible until grabbed because the panes either side have their own
 // edges, but a hairline dividing one pane's interior is the only thing saying
-// the two halves are separate. So it is a permanent 1px rule that turns lime
-// when you are on it — the same lime, for the same reason, as the gutters.
+// the two halves are separate. So it is a permanent 1px rule that turns turquoise
+// when you are on it — the same turquoise, for the same reason, as the gutters.
 //
 // Like them, it reports a delta in window coordinates and leaves the
 // arithmetic to whoever owns the two sides.
