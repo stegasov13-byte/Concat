@@ -1993,6 +1993,12 @@ impl Studio {
             |held, next| held == next,
             |data| app.set_make(data),
         );
+        set_changed(
+            app.get_phone(),
+            self.phone.data(self),
+            |held, next| held == next,
+            |data| app.set_phone(data),
+        );
         set_changed(app.get_scene(), self.scene.data(), same_scene, |data| {
             app.set_scene(data);
         });

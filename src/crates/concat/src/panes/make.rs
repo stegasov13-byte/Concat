@@ -22,7 +22,7 @@ use concat_doc::time::{Tick, TickDur};
 use concat_host::browser::BrowserError;
 use concat_host::dreamina::{IMAGE_MODELS, Made, Order, SiteError, VIDEO_MODELS, Wrong};
 use concat_host::eyes::{self, EyesError, Reply};
-use concat_host::instagram::Profile;
+use concat_host::instagram::{self, Profile};
 use concat_host::kept::Shelf;
 use concat_host::lumean::{self, Voice, VoiceError, Voices};
 use concat_host::queue::{Job, Queue, Report, State};
@@ -47,6 +47,7 @@ mod cards;
 mod chat;
 mod ear;
 mod out;
+mod phone;
 mod radar;
 mod shelf;
 mod show;
@@ -57,6 +58,7 @@ use cards::Confirm;
 pub use ear::Ear;
 use ear::Hearing;
 use out::Out;
+pub use phone::listener;
 use radar::{Radar, Reading};
 use shelf::{Looked, Shown};
 use show::Lists;
@@ -76,6 +78,9 @@ pub enum MakeMsg {
     Edited(MakeField, String),
     /// Something chosen from a list.
     Chose(MakePick, i32),
+    /// The person's phone asks for something, and waits for what came of
+    /// it.
+    Phone(serde_json::Value, std::sync::mpsc::Sender<phone::Done>),
     /// The scene of the scene card, onto the queue.
     AddScene,
     /// The project made for an idea is open: the idea is the first thing
@@ -135,6 +140,10 @@ pub enum MakeMsg {
     ReelFetched(PathBuf, Result<PathBuf, String>),
     OutChosen(PathBuf),
     Published(Result<String, EyesError>),
+    /// A new version of a clip that is out there: where its making is, and
+    /// how it ended.
+    AgainStage(instagram::Stage),
+    AgainDone(Result<String, instagram::AgainError>),
 
     /// Apify is through: what was counted as spent for it, and what it
     /// brought.
@@ -252,6 +261,8 @@ pub struct MakePane {
     /// 0 not known, 1 signed in, 2 not, 3 being looked at.
     claude: i32,
     running: Option<Arc<AtomicBool>>,
+    /// What stopped the queue, where only the person can help.
+    needed: Option<SiteError>,
     note: String,
 
     /// The step whose instruction the settings show, and the skill.
@@ -594,6 +605,10 @@ impl MakePane {
             MakeMsg::Press(act, row) => self.press(act, row, studio),
             MakeMsg::Edited(field, text) => self.edited(field, text, studio),
             MakeMsg::Chose(pick, index) => self.chose(pick, index, studio),
+            MakeMsg::Phone(order, answer) => {
+                let done = crate::i18n::in_language("ru", || self.phone_act(&order, studio));
+                let _ = answer.send(done);
+            }
             MakeMsg::AddScene => self.add_scene(studio),
             MakeMsg::Begin(idea, pictures) => {
                 self.open = true;
@@ -743,6 +758,8 @@ impl MakePane {
             MakeMsg::ReelFetched(project, found) => self.reel_fetched(&project, found, studio),
             MakeMsg::OutChosen(path) => self.out.clip = Some(path),
             MakeMsg::Published(found) => self.published(found, studio),
+            MakeMsg::AgainStage(stage) => self.out.busy = out::busy(stage),
+            MakeMsg::AgainDone(found) => self.again_done(found, studio),
             MakeMsg::TrendsRead(reserved, brought) => self.trends_read(reserved, brought, studio),
             MakeMsg::ClipStage(stage) => self.clip_stage(stage),
             MakeMsg::ClipTaken(found) => self.clip_taken(*found, studio),
@@ -890,7 +907,8 @@ impl MakePane {
             | MakeAct::OutPublish
             | MakeAct::OutTable
             | MakeAct::OutFetch
-            | MakeAct::OutOpen => self.press_out(act, at, studio),
+            | MakeAct::OutOpen
+            | MakeAct::OutAgain => self.press_out(act, at, studio),
 
             MakeAct::TrendsOpen
             | MakeAct::TrendsClose
@@ -1422,6 +1440,7 @@ impl MakePane {
         let Some(queue) = self.queue.clone() else {
             return;
         };
+        self.needed = None;
         let cancel = Arc::new(AtomicBool::new(false));
         self.running = Some(Arc::clone(&cancel));
         if !start(move || {
@@ -1465,6 +1484,7 @@ impl MakePane {
             Report::Stopped(error) => {
                 self.running = None;
                 let said = site_trouble(&error);
+                self.needed = phone::needs_person(&error).then(|| error.clone());
                 if error == SiteError::Cancelled {
                     studio.notify(&said, false);
                 } else {

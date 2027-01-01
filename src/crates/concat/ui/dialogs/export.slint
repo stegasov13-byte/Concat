@@ -476,7 +476,7 @@ component OutputSection inherits DialogSection {
         label: I18n.t("unique.copies");
         SegmentedControl {
             horizontal-stretch: 1;
-            options: ["1", "2", "3", "4", "5"];
+            options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
             current: root.data.copies;
             changed(index) => { root.copies-changed(index); }
         }
@@ -563,7 +563,7 @@ component ExportFooter inherits VerticalLayout {
     if root.running: HorizontalLayout {
         alignment: start;
         Button {
-            label: I18n.t("export.cancelExport");
+            label: root.data.unique ? I18n.t("make.stop") : I18n.t("export.cancelExport");
             glyph: Glyph.close;
             ghost: true;
             clicked => { root.cancel(); }
@@ -589,11 +589,26 @@ component ExportFooter inherits VerticalLayout {
     }
 
     // What the check of the written file found; see HappyWan.
-    if root.data.phase == ExportPhase.done && root.data.message != "": Text {
-        text: root.data.message;
-        color: Theme.fg-muted;
-        font-size: Theme.fs;
-        wrap: word-wrap;
+    // Ten versions have sixty lines to say, so it scrolls.
+    if root.data.phase == ExportPhase.done && root.data.message != "": HorizontalLayout {
+        spacing: 8px;
+        found := Flickable {
+            horizontal-stretch: 1;
+            height: min(said.preferred-height, 280px);
+            content-height: said.preferred-height;
+            content-width: self.width;
+            said := Text {
+                width: found.width;
+                text: root.data.message;
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+        }
+        if root.data.unique: VerticalLayout {
+            alignment: start;
+            CopyChip { text: root.data.message; }
+        }
     }
 
     if root.data.phase == ExportPhase.done: HorizontalLayout {

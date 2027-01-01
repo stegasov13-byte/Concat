@@ -42,6 +42,7 @@ pub mod client;
 pub mod discovery;
 mod hub;
 pub mod json;
+pub mod phone;
 pub mod throttle;
 mod token;
 

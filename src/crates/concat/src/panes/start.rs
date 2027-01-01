@@ -168,13 +168,18 @@ fn default_location() -> String {
     location_on(dirs::desktop_dir(), home_folder)
 }
 
-/// Where a new project goes: a Concat folder on the desktop. The desktop
+/// Where a new project goes: a Tarvelo Studio folder on the desktop. The desktop
 /// the system names, not `~/Desktop`: on Windows OneDrive often moves it,
 /// and on Linux it is called what the desktop's language calls it.
 fn location_on(desktop: Option<PathBuf>, home: impl Fn(&str) -> String) -> String {
     desktop
-        .map(|desktop| desktop.join("Concat").to_string_lossy().into_owned())
-        .unwrap_or_else(|| home("Desktop/Concat"))
+        .map(|desktop| {
+            desktop
+                .join("Tarvelo Studio")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_else(|| home("Desktop/Tarvelo Studio"))
 }
 
 /// What an unnamed project is called, in the interface's language: the name
@@ -616,9 +621,9 @@ mod tests {
         let home = |name: &str| format!("/home/{name}");
         assert_eq!(
             PathBuf::from(location_on(Some(PathBuf::from("/desk")), home)),
-            Path::new("/desk").join("Concat")
+            Path::new("/desk").join("Tarvelo Studio")
         );
-        assert_eq!(location_on(None, home), "/home/Desktop/Concat");
+        assert_eq!(location_on(None, home), "/home/Desktop/Tarvelo Studio");
     }
 
     /// The next untitled name skips every folder already there, and starts

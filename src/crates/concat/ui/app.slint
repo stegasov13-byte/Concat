@@ -71,6 +71,7 @@ import {
     MakeShelfRow,
 } from "dialogs/make-parts.slint";
 import { MakeDialog } from "dialogs/make.slint";
+import { PhoneAct, PhoneData, PhoneRow } from "dialogs/phone.slint";
 import { Watch, WatchPage } from "dialogs/watch.slint";
 import { BreakdownPage } from "dialogs/breakdown.slint";
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
@@ -496,6 +497,9 @@ export component App inherits Window {
     callback make-press(act: MakeAct, row: int);
     callback make-edited(field: MakeField, text: string);
     callback make-chose(pick: MakePick, index: int);
+
+    in property <PhoneData> phone;
+    callback phone-press(act: PhoneAct, row: int);
 
     in property <SceneData> scene;
     callback scene-open();
@@ -1183,6 +1187,8 @@ export component App inherits Window {
         closed => { root.settings-closed(); }
         home => { root.go-home(); }
         page-changed(index) => { root.settings-page-changed(index); }
+        phone: root.phone;
+        phone-press(act, row) => { root.phone-press(act, row); }
         make: root.make;
         make-press(act, row) => { root.make-press(act, row); }
         make-edited(field, text) => { root.make-edited(field, text); }

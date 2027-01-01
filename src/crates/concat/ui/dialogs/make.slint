@@ -784,6 +784,11 @@ component StepSheet inherits Rectangle {
                         alignment: center;
                         Row {
                             Button {
+                                label: I18n.t("make.again");
+                                enabled: !root.data.out-busy;
+                                clicked => { root.press(MakeAct.out-again, row); }
+                            }
+                            Button {
                                 glyph: Glyph.link;
                                 square: true;
                                 label: I18n.t("make.openReel");

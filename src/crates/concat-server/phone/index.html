@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0a0b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tarvelo">
+<meta name="format-detection" content="telephone=no">
+<title>Tarvelo Studio</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="head"></div>
+<main id="main"></main>
+<div id="foot">
+  <div id="steps-foot"></div>
+  <form id="ask" hidden>
+    <textarea id="words" rows="1" placeholder="Напишите или скажите" aria-label="Сообщение для Claude"></textarea>
+    <button type="button" class="round" data-go="voice" data-into="words" aria-label="Сказать голосом"><svg class="ic"><use href="#i-mic"/></svg></button>
+    <button type="submit" class="round go" aria-label="Отправить"><svg class="ic"><use href="#i-send"/></svg></button>
+  </form>
+  <nav id="tabs"></nav>
+</div>
+<div id="over" hidden></div>
+<div id="sheet" hidden></div>
+<div id="gone" hidden></div>
+<div id="toast" role="status" hidden></div>
+<svg hidden>
+  <symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM10 9l5 3-5 3z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M9 4h6v9H9zM5 11a7 7 0 0014 0M12 18v3"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"/></symbol>
+  <symbol id="i-mac" viewBox="0 0 24 24"><path d="M4 5h16v11H4zM2 20h20"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l12 7-12 7z" fill="currentColor"/></symbol>
+</svg>
+<script src="/app.js"></script>
+</body>
+</html>

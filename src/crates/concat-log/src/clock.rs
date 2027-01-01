@@ -47,6 +47,13 @@ pub(crate) fn time_into(out: &mut String, (seconds, millis): (i64, u32)) {
     let _ = write!(out, "{hour:02}:{minute:02}:{second:02}.{millis:03}");
 }
 
+/// This moment as a file's own metadata says it: `2026-09-14T12:34:56Z`.
+pub fn stamp() -> String {
+    let (seconds, _) = now();
+    let (hour, minute, second) = time_of_day(seconds);
+    format!("{}T{hour:02}:{minute:02}:{second:02}Z", date((seconds, 0)))
+}
+
 fn time_of_day(seconds: i64) -> (i64, i64, i64) {
     let rest = seconds.rem_euclid(86_400);
     (rest / 3600, (rest % 3600) / 60, rest % 60)

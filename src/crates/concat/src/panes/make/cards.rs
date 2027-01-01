@@ -28,12 +28,14 @@ pub(super) enum Progress {
 }
 
 /// Asked about before anything that costs goes out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Confirm {
     /// These cards, for about so many credits in all.
     Cards(Vec<u64>, u32),
     /// The clip, to where everybody sees it.
     Publish,
+    /// A new version of this clip, to the same place.
+    Again(Box<concat_host::instagram::Reel>),
 }
 
 /// What helps a card that came to nothing.
@@ -471,7 +473,7 @@ impl MakePane {
         self.approve_these(ids, studio);
     }
 
-    fn approve_these(&mut self, ids: Vec<u64>, studio: &mut Studio) {
+    pub(super) fn approve_these(&mut self, ids: Vec<u64>, studio: &mut Studio) {
         for id in ids {
             self.approve(id);
         }
@@ -496,6 +498,7 @@ impl MakePane {
         match self.confirm.take() {
             Some(Confirm::Cards(ids, _)) => self.approve_these(ids, studio),
             Some(Confirm::Publish) => self.publish(studio),
+            Some(Confirm::Again(reel)) => self.again(*reel, studio),
             None => {}
         }
     }

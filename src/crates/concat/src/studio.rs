@@ -1121,6 +1121,8 @@ pub struct Studio {
     pub settings: crate::panes::settings::SettingsPane,
     pub relink: crate::panes::relink::RelinkPane,
     pub make: crate::panes::make::MakePane,
+    /// The remote control.
+    pub phone: crate::panes::phone::PhonePane,
     pub scene: crate::panes::scene::ScenePane,
     /// The notice that part of the project cannot be shown, held back while
     /// the relink dialog the same open raised is up; raised when it closes.
@@ -2994,6 +2996,7 @@ impl Studio {
             settings: crate::panes::settings::SettingsPane::default(),
             relink: crate::panes::relink::RelinkPane::default(),
             make: crate::panes::make::MakePane::open(&host.dirs),
+            phone: crate::panes::phone::PhonePane::default(),
             scene: crate::panes::scene::ScenePane::default(),
             unread_pending: None,
             confirm: None,
@@ -3092,6 +3095,9 @@ impl Studio {
         };
         studio.handle(crate::panes::Msg::Settings(
             crate::panes::settings::SettingsMsg::Restore,
+        ));
+        studio.handle(crate::panes::Msg::Phone(
+            crate::panes::phone::PhoneMsg::Launch,
         ));
         // The effects shelf starts on "All", not whatever a stale default
         // would leave it on.

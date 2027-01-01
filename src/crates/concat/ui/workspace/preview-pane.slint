@@ -208,7 +208,7 @@ component RatioPicker inherits Rectangle {
 //
 // The selected pictures, outlined where the compositor put them, with a grip
 // at each corner to scale by and one above to turn by. The outline is the
-// accent — lime — because it is a selection, and a selection is the accent
+// accent — turquoise — because it is a selection, and a selection is the accent
 // everywhere else in the window.
 //
 // The geometry is fractions of the frame all the way from Rust, so the same
@@ -244,7 +244,7 @@ component Grip inherits Rectangle {
     height: root.size;
     border-radius: root.turn ? self.width / 2 : 1.5px;
     background: touch.has-hover || touch.pressed ? Theme.accent-hover : Theme.accent;
-    // A dark ring, because the grip lands on footage that may be lime itself.
+    // A dark ring, because the grip lands on footage that may be turquoise itself.
     border-width: 1px;
     border-color: Theme.stage;
 

@@ -8,7 +8,6 @@
 //! that asks once more.
 
 use super::*;
-use concat_host::instagram;
 
 /// How far back the clips are read.
 const DAYS: u32 = 90;
@@ -21,11 +20,21 @@ pub(super) struct Out {
     pub profile: Option<Profile>,
     /// The clip to publish.
     pub clip: Option<PathBuf>,
-    /// 0 nothing, 1 reading, 2 publishing, 3 fetching a clip.
+    /// 0 nothing, 1 reading, 2 publishing, 3 fetching a clip, 4 making
+    /// a new version of one.
     pub busy: i32,
     pub cancel: Arc<AtomicBool>,
     /// Where the clip is, once it is out.
     pub link: String,
+}
+
+/// What [`Out::busy`] is at `stage`.
+pub(super) fn busy(stage: instagram::Stage) -> i32 {
+    match stage {
+        instagram::Stage::Fetching => 3,
+        instagram::Stage::Making => 4,
+        instagram::Stage::Publishing => 2,
+    }
 }
 
 impl Out {
@@ -78,6 +87,13 @@ impl MakePane {
                     self.trouble(t("make.readReelsFirst"), studio);
                 } else {
                     self.confirm = Some(Confirm::Publish);
+                }
+            }
+            MakeAct::OutAgain => {
+                if self.out.busy == 0
+                    && let Some(reel) = self.reel(at)
+                {
+                    self.confirm = Some(Confirm::Again(Box::new(reel.clone())));
                 }
             }
             MakeAct::OutTable => self.write_table(),
@@ -173,6 +189,57 @@ impl MakePane {
         } else {
             self.out.busy = 0;
         }
+    }
+
+    /// Makes a new version of `reel` and sends it out. Only
+    /// [`Confirm::Again`] leads here.
+    pub(super) fn again(&mut self, reel: instagram::Reel, studio: &mut Studio) {
+        let Some(id) = self.out.profile.as_ref().map(|profile| profile.id.clone()) else {
+            return;
+        };
+        if self.out.busy != 0 {
+            return;
+        }
+        let folder = self.out.file.with_file_name("instagram-new");
+        let counter = concat_host::unique::counter(&studio.host.dirs.config);
+        self.out.cancel = Arc::default();
+        let cancel = Arc::clone(&self.out.cancel);
+        self.out.busy = busy(instagram::Stage::Fetching);
+        self.out.link.clear();
+        if start(move || {
+            let found = instagram::again(&id, &reel, &folder, counter, &cancel, &|stage| {
+                tell(MakeMsg::AgainStage(stage));
+            });
+            tell(MakeMsg::AgainDone(found));
+        }) {
+            studio.notify(&t("make.againStarted"), false);
+        } else {
+            self.out.busy = 0;
+        }
+    }
+
+    pub(super) fn again_done(
+        &mut self,
+        found: Result<String, instagram::AgainError>,
+        studio: &mut Studio,
+    ) {
+        use instagram::AgainError;
+        let found = match found {
+            Ok(link) => Ok(link),
+            Err(AgainError::Publish(error)) => Err(error),
+            Err(AgainError::Fetch(error)) => {
+                self.out.busy = 0;
+                return self.trouble(tf("make.againStale", &[&error]), studio);
+            }
+            Err(AgainError::Make(error)) => {
+                self.out.busy = 0;
+                return self.trouble(tf("make.againFailed", &[&error]), studio);
+            }
+        };
+        // The clip chosen for publishing is another one and stays chosen.
+        let clip = self.out.clip.take();
+        self.published(found, studio);
+        self.out.clip = clip;
     }
 
     pub(super) fn published(&mut self, found: Result<String, EyesError>, studio: &mut Studio) {

@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub use clock::span;
+pub use clock::{span, stamp};
 pub use file::{CAP, HEAD, KEEP, PreviousRun, TAIL};
 pub use filter::{Filter, level_name, level_named};
 pub use op::Op;

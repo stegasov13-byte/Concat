@@ -20,6 +20,7 @@ pub mod make;
 pub mod media_bin;
 pub mod monitor;
 pub mod pace;
+pub mod phone;
 pub mod project;
 pub mod relink;
 pub mod scene;
@@ -46,6 +47,8 @@ pub enum Msg {
     Relink(relink::RelinkMsg),
     /// To the Create card.
     Make(make::MakeMsg),
+    /// To the remote control's page.
+    Phone(phone::PhoneMsg),
     /// To the scene card.
     Scene(scene::SceneMsg),
     /// To the project sheet.

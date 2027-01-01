@@ -96,31 +96,17 @@ pub enum ExportMsg {
     Finished(Result<String, Halt>),
 }
 
-/// What each copy of `original` came out as: its name, speed and size, how
-/// long it was and is, its fingerprint, and whether it moves smoothly.
+/// What each version of `original` came out as, a few lines each, read
+/// back from the files themselves.
 fn report(original: &std::path::Path, copies: &[concat_host::unique::Copy]) -> Vec<String> {
-    let hash = |path: &std::path::Path| {
-        concat_host::unique::fingerprint(path).unwrap_or_else(|_| "?".to_owned())
+    let made = match concat_host::unique::report(original, copies) {
+        Ok(made) => made,
+        Err(error) => return vec![error],
     };
-    let seconds = |path: &std::path::Path| {
-        concat_media::probe::probe(path)
-            .ok()
-            .and_then(|info| info.duration)
-            .map_or_else(
-                || "?".to_owned(),
-                |length| format!("{:.2}", length.as_f64()),
-            )
-    };
-    let (hash_before, length_before) = if copies.is_empty() {
-        return Vec::new();
-    } else {
-        (hash(original), seconds(original))
-    };
-    copies
-        .iter()
-        .map(|copy| {
-            let path = std::path::Path::new(&copy.output);
-            let moves = match concat_media::even::check(path) {
+    made.iter()
+        .zip(copies)
+        .map(|(made, copy)| {
+            let moves = match concat_media::even::check(std::path::Path::new(&copy.output)) {
                 Ok(found) if found.is_smooth() => t("happyOne.smooth"),
                 Ok(found) => tf(
                     "happyOne.repeats",
@@ -128,19 +114,52 @@ fn report(original: &std::path::Path, copies: &[concat_host::unique::Copy]) -> V
                 ),
                 Err(_) => t("happyOne.unchecked"),
             };
-            tf(
-                "unique.copy",
-                &[
-                    &path.file_name().unwrap_or_default().to_string_lossy(),
-                    &format!("{:.2}", copy.speed as f64 / 100.0),
-                    &format!("{:.2}", copy.zoom as f64 / 100.0),
-                    &length_before,
-                    &seconds(path),
-                    &hash_before,
-                    &hash(path),
-                    &moves,
-                ],
-            )
+            let change = &made.change;
+            let place = match (change.place.0 < 0.5, change.place.1 < 0.5) {
+                (true, true) => t("unique.leftUp"),
+                (false, true) => t("unique.rightUp"),
+                (true, false) => t("unique.leftDown"),
+                (false, false) => t("unique.rightDown"),
+            };
+            let percent = |by: f64| format!("{:+.1}", (by - 1.0) * 100.0);
+            [
+                made.name.clone(),
+                tf("unique.hash", &[&made.hash.0, &made.hash.1]),
+                tf(
+                    "unique.tempo",
+                    &[
+                        &(change.speed as f64 / 1000.0).to_string(),
+                        &change.zoom.to_string(),
+                        &place,
+                    ],
+                ),
+                tf(
+                    "unique.look",
+                    &[
+                        &percent(change.contrast),
+                        &percent(change.saturation),
+                        &format!("{:+.1}", change.gain_db),
+                    ],
+                ),
+                tf(
+                    "unique.cut",
+                    &[
+                        &format!("{:.3}", made.cut.0),
+                        &format!("{:.3}", made.cut.1),
+                        &format!("{:.2}", made.length.0),
+                        &format!("{:.2}", made.length.1),
+                    ],
+                ),
+                tf(
+                    "unique.rate",
+                    &[
+                        &format!("{:.2}", made.rate.0),
+                        &format!("{:.2}", made.rate.1),
+                        &moves,
+                    ],
+                ),
+            ]
+            .join("\n")
         })
         .collect()
 }
@@ -165,7 +184,7 @@ pub struct ExportPane {
     /// How many copies, 1..=[`concat_host::unique::MOST`].
     pub copies: usize,
     /// The copies the export under way was told to make.
-    making: Vec<concat_host::unique::Copy>,
+    making: concat_host::unique::Batch,
     /// An HDR timeline written tone-mapped to SDR rather than as it is.
     pub sdr: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
@@ -193,8 +212,8 @@ impl Default for ExportPane {
             ten_bit: false,
             happy_one: true,
             unique: false,
-            copies: 3,
-            making: Vec::new(),
+            copies: 5,
+            making: Default::default(),
             sdr: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
@@ -275,7 +294,7 @@ impl ExportPane {
                     self.message = std::iter::once(said)
                         .chain(copies)
                         .collect::<Vec<_>>()
-                        .join("\n");
+                        .join("\n\n");
                 }
             }
             ExportMsg::HdrChanged(on) => self.sdr = !on,
@@ -348,7 +367,7 @@ impl ExportPane {
                 self.written = written.clone();
                 studio.notify(&t("export.exportFinished"), false);
                 let making = std::mem::take(&mut self.making);
-                let even = self.happy_one || !making.is_empty();
+                let even = self.happy_one || !making.copies.is_empty();
                 if even {
                     self.message = t("happyOne.checking");
                 }
@@ -361,7 +380,7 @@ impl ExportPane {
                             concat_media::even::check(path)
                                 .map_err(|error| log::warn!("export: not checked: {error}"))
                         });
-                        let copies = report(path, &making);
+                        let copies = report(path, &making.copies);
                         on_ui(move |studio, _, _| {
                             studio.handle(Msg::Export(ExportMsg::Checked {
                                 written,
@@ -635,9 +654,14 @@ impl ExportPane {
             return;
         };
         self.making = if self.unique {
-            concat_host::unique::plan(std::path::Path::new(&output), self.copies)
+            concat_host::unique::plan(
+                std::path::Path::new(&output),
+                self.copies,
+                concat_host::unique::counter(&studio.host.dirs.config),
+                session.path().to_owned(),
+            )
         } else {
-            Vec::new()
+            Default::default()
         };
         let spec = ExportSpec {
             output: output.clone(),
@@ -771,14 +795,7 @@ impl ExportPane {
                 // without a GPU, and the render then opens what it can.
                 let compositor = monitor.off_thread();
                 let written = export::run_on(&request, compositor, cancel, &mut report)?;
-                concat_host::unique::make(
-                    &request,
-                    &written,
-                    &spec.copies,
-                    || monitor.off_thread(),
-                    cancel,
-                    &mut report,
-                )?;
+                concat_host::unique::make(&written, &spec.copies, cancel, &mut report)?;
                 Ok(written)
             },
             |studio, _, _, result| studio.handle(Msg::Export(ExportMsg::Finished(result))),

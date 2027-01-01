@@ -158,6 +158,10 @@ pub struct Card {
     /// Which of them is taken.
     #[serde(default)]
     pub chosen: usize,
+    /// Of a clip, the file the person watched and accepted: a new one in
+    /// its place is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<PathBuf>,
     /// The person approved it, and it has not been started yet. Not kept:
     /// nothing starts by itself when a project is opened.
     #[serde(skip)]

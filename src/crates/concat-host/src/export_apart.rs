@@ -59,7 +59,7 @@ pub struct Order {
     pub happy_one: bool,
     /// See [`ExportSpec`].
     #[serde(default)]
-    pub copies: Vec<crate::unique::Copy>,
+    pub copies: crate::unique::Batch,
     /// The export's frame.
     pub width: u32,
     /// The export's frame.
@@ -279,7 +279,7 @@ fn render(
     request.rate_num = order.rate_num;
     request.rate_den = order.rate_den;
     let written = crate::export::run_on(&request, None, cancel, &mut *progress)?;
-    crate::unique::make(&request, &written, &spec.copies, || None, cancel, progress)?;
+    crate::unique::make(&written, &spec.copies, cancel, progress)?;
     Ok(written)
 }
 
@@ -415,7 +415,7 @@ mod tests {
             color_range: ColorRange::parse("limited").expect("a range"),
             hdr: false,
             happy_one: false,
-            copies: Vec::new(),
+            copies: Default::default(),
         };
         let order = Order::new(
             &concat_doc::Document::new(),
@@ -461,7 +461,7 @@ mod tests {
             color_range: ColorRange::Full,
             hdr: true,
             happy_one: false,
-            copies: Vec::new(),
+            copies: Default::default(),
         };
         let order = Order::new(
             &concat_doc::Document::new(),
