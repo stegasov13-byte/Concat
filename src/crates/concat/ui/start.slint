@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
-import { MakeAct, MakeData, MakeField, MakePick, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
+import { HearBar, MakeAct, MakeData, MakeField, MakePick, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
 import { TalkPanel } from "dialogs/chat.slint";
 import { TrendsPage, TrendsPanel } from "dialogs/trends.slint";
 import { I18n } from "i18n.slint";
@@ -1384,7 +1384,11 @@ component IdeaStrip inherits Rectangle {
                 box-height: 78px;
                 edited(text) => { root.edited(MakeField.idea, text); }
             }
-            HorizontalLayout {
+            if root.data.hear-field == Spoken.idea: HearBar {
+                hear-state: root.data.hear-state;
+                press(act, row) => { root.press(act, row); }
+            }
+            if root.data.hear-field != Spoken.idea: HorizontalLayout {
                 spacing: 6px;
                 Mic {
                     field: Spoken.idea;
@@ -1455,7 +1459,11 @@ component IdeaCard inherits VerticalLayout {
         overflow: elide;
         min-width: 0px;
     }
-    HorizontalLayout {
+    if root.data.hear-field == Spoken.idea: HearBar {
+        hear-state: root.data.hear-state;
+        press(act, row) => { root.press(act, row); }
+    }
+    if root.data.hear-field != Spoken.idea: HorizontalLayout {
         spacing: 6px;
         Mic {
             field: Spoken.idea;

@@ -251,6 +251,11 @@ impl MakePane {
             MakePick::TrendsDays => {
                 self.radar.kept.days = trends::SPANS.get(at).copied().unwrap_or(trends::SPANS[2]);
             }
+            MakePick::TrendsLeast => {
+                let least = trends::LEASTS.get(at).copied();
+                self.radar.kept.least = least.unwrap_or(trends::LEASTS[3]);
+            }
+            MakePick::TrendsMarked => self.radar.kept.marked = at == 1,
             MakePick::TrendsTop => {
                 self.radar.kept.wanted = trends::TOPS.get(at).copied().unwrap_or(trends::TOPS[3]);
             }
@@ -311,8 +316,8 @@ impl MakePane {
 
     fn find_week(&mut self, studio: &mut Studio) {
         let cost = self.radar.kept.find_cost();
-        let wanted = self.radar.kept.wanted;
-        let days = self.radar.kept.days;
+        let search = self.radar.kept.search();
+        let (wanted, days) = (search.wanted, search.days);
         self.radar.asked = days;
         let Some(key) = self.may_spend(cost, studio) else {
             return;
@@ -328,10 +333,16 @@ impl MakePane {
         let folder = folder.join(begun.as_millis().to_string());
         let language = language();
         if !start(move || {
-            let mut out = trends::find(&key, wanted, days, &folder, &cancel);
+            let mut out = trends::find(&key, &search, &folder, &cancel);
             out.found = out.found.and_then(|clips| {
+                // Instagram says it of all of them; there is nothing to choose.
+                if search.marked {
+                    return Ok(trends::keep(clips, None, wanted));
+                }
                 match eyes::choose(&clips, wanted, days, &language, &cancel) {
-                    Ok(fit) => {
+                    Ok(mut fit) => {
+                        let marked = clips.iter().enumerate().filter(|(_, clip)| clip.ai);
+                        fit.extend(marked.map(|(at, _)| at + 1));
                         log::info!("make: {} of {} trends fit", fit.len(), clips.len());
                         let kept = trends::keep(clips, Some(&fit), wanted);
                         if kept.is_empty() {

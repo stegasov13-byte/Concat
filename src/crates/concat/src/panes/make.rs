@@ -141,7 +141,10 @@ pub enum MakeMsg {
     /// The microphone is open, or is not to be had.
     Listening(Result<Ear, String>),
     /// What was said into it.
-    Heard(Result<String, String>),
+    /// A piece of what is being said, written down.
+    Said(String),
+    /// All of it is written down, or it could not be.
+    Heard(Result<(), String>),
 
     ReelsRead(Result<Profile, EyesError>),
     ReelFetched(PathBuf, Result<PathBuf, String>),
@@ -790,6 +793,7 @@ impl MakePane {
             MakeMsg::Settle => self.settle(studio),
 
             MakeMsg::Listening(found) => self.listening(found, studio),
+            MakeMsg::Said(piece) => self.said_aloud(&piece, studio),
             MakeMsg::Heard(found) => self.heard(found, studio),
 
             MakeMsg::ReelsRead(found) => self.reels_read(found, studio),
@@ -1152,7 +1156,9 @@ impl MakePane {
             | MakePick::ChannelMost
             | MakePick::ChannelDays
             | MakePick::TrendsTop
-            | MakePick::TrendsDays => {
+            | MakePick::TrendsDays
+            | MakePick::TrendsLeast
+            | MakePick::TrendsMarked => {
                 self.radar_chose(pick, at, studio);
             }
             MakePick::ModelWrite

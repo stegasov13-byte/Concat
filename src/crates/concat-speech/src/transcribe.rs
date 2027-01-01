@@ -915,6 +915,9 @@ struct Recipe {
     prune: bool,
     /// The model on the GPU, where the build has one.
     gpu: bool,
+    /// A few seconds of dictation: whisper listens for as long as they are
+    /// rather than for its thirty, and in the language heard before.
+    short: bool,
 }
 
 impl Recipe {
@@ -925,6 +928,13 @@ impl Recipe {
         detect_over_speech: true,
         prune: true,
         gpu: true,
+        short: false,
+    };
+
+    /// For a piece of a dictation.
+    const SHORT: Recipe = Recipe {
+        short: true,
+        ..Recipe::SHIPPED
     };
 
     #[cfg(test)]
@@ -935,6 +945,7 @@ impl Recipe {
         detect_over_speech: false,
         prune: false,
         gpu: true,
+        short: false,
     };
 }
 
@@ -957,6 +968,8 @@ pub struct Transcriber {
     /// Held for the whole transcription, which is what lets
     /// [`Transcriber::delete_model`] refuse to delete a model mid-use.
     model: Mutex<Option<LoadedModel>>,
+    /// The language a dictation is in, once heard.
+    heard: Mutex<Option<&'static str>>,
 }
 
 impl Default for Transcriber {
@@ -972,6 +985,7 @@ impl Transcriber {
             gate: Arc::new(SingleFlight::new()),
             downloads: Arc::new(SingleFlight::new()),
             model: Mutex::new(None),
+            heard: Mutex::new(None),
         }
     }
 
@@ -1105,6 +1119,27 @@ impl Transcriber {
         self.run(dirs, request, Recipe::SHIPPED, progress)
     }
 
+    /// The words of a piece of a dictation, a file of `seconds`.
+    pub(crate) fn piece(
+        &self,
+        dirs: &AppDirs,
+        model: &str,
+        path: String,
+        seconds: f64,
+    ) -> Result<String, Halt> {
+        let request = TranscribeRequest {
+            path,
+            audio_stream: None,
+            source_start: 0.0,
+            window: seconds,
+            model_id: model.to_owned(),
+            language: None,
+        };
+        let segments = self.run(dirs, &request, Recipe::SHORT, |_| ())?;
+        let lines: Vec<&str> = segments.iter().map(|line| line.text.trim()).collect();
+        Ok(lines.join(" "))
+    }
+
     fn run(
         &self,
         dirs: &AppDirs,
@@ -1199,6 +1234,10 @@ impl Transcriber {
         } else {
             asked
         };
+        let before = self.heard.lock().ok().and_then(|heard| *heard);
+        if recipe.short && language.is_none() {
+            language = before;
+        }
         if language.is_none() && recipe.detect_over_speech {
             let listener = if fast_chosen {
                 smallest_multilingual(dirs)
@@ -1220,6 +1259,11 @@ impl Transcriber {
                     "en"
                 });
             }
+        }
+        if recipe.short
+            && let Ok(mut heard) = self.heard.lock()
+        {
+            *heard = language;
         }
 
         if fast_hears(dirs, fast_chosen, language) {
@@ -1269,6 +1313,11 @@ impl Transcriber {
         };
         let mut params = FullParams::new(strategy);
         params.set_n_threads(threads as i32);
+        if recipe.short {
+            // Fifty steps a second, and room for the last word.
+            let steps = (reel.seconds() * 50.0) as i32 + 128;
+            params.set_audio_ctx(((steps + 63) / 64 * 64).min(1500));
+        }
         params.set_language(Some(language));
         params.set_print_special(false);
         params.set_print_progress(false);

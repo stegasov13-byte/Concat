@@ -6,7 +6,7 @@
 
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
-import { Glyph } from "../icons.slint";
+import { Glyph, Icon } from "../icons.slint";
 import { Button } from "../primitives/modal.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 
@@ -185,6 +185,8 @@ export enum MakePick {
     channel-days,
     trends-top,
     trends-days,
+    trends-least,
+    trends-marked,
 }
 
 /// One thing said in the chat of the step looked at.
@@ -321,6 +323,8 @@ export struct MakeTrendRow {
     views: string,
     likes: string,
     comments: string,
+    /// Instagram says it was made with AI.
+    ai: bool,
 }
 
 /// A number of a clip that was taken apart, and what it counts.
@@ -549,6 +553,11 @@ export struct MakeData {
     /// those shown are called.
     trends-spans: [string],
     trends-span: int,
+    /// From how many views on, and whether only what is marked as made with AI.
+    trends-leasts: [string],
+    trends-least: int,
+    trends-kinds: [string],
+    trends-marked: int,
     trends-title: string,
     trends-wanted: string,
 
@@ -639,6 +648,94 @@ export component Moving inherits Rectangle {
     }
 }
 
+/// How loud it is while the person speaks, straight from the microphone.
+export global Ears {
+    in property <[float]> bars;
+    in property <string> time;
+    /// Nothing has been heard for a while.
+    in property <bool> deaf;
+}
+
+// In the place of the buttons under a field while it is being listened for.
+export component HearBar inherits HorizontalLayout {
+    in property <int> hear-state;
+    callback press(act: MakeAct, row: int);
+    property <bool> deaf: root.hear-state == 2 && Ears.deaf;
+
+    height: 28px;
+    spacing: 8px;
+
+    well := Rectangle {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        border-radius: 8px;
+        background: Theme.field;
+        clip: true;
+
+        if root.hear-state == 2: Rectangle {
+            x: 10px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.deaf ? Theme.warn : Theme.danger;
+        }
+        if root.hear-state == 2: Text {
+            x: 26px;
+            text: Ears.time;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 600;
+        }
+        if root.hear-state == 2 && !root.deaf: bars := Rectangle {
+            x: 62px;
+            width: Math.max(0px, well.width - 72px);
+            clip: true;
+            for level[at] in Ears.bars: Rectangle {
+                x: bars.width - (Ears.bars.length - at) * 4.6px;
+                y: (parent.height - self.height) / 2;
+                width: 2.4px;
+                height: 3px + 19px * level;
+                border-radius: 1.2px;
+                background: Theme.accent;
+            }
+        }
+        if root.deaf: Text {
+            x: 62px;
+            width: Math.max(0px, well.width - 72px);
+            text: I18n.t("make.speakDeaf");
+            color: Theme.warn;
+            font-size: Theme.fs;
+            overflow: elide;
+        }
+        if root.hear-state != 2: Icon {
+            x: 10px;
+            y: (parent.height - self.height) / 2;
+            glyph: root.hear-state == 1 ? Glyph.mic : Glyph.text-mark;
+            size: 13px;
+            tint: Theme.accent;
+        }
+        if root.hear-state != 2: Text {
+            x: 32px;
+            width: Math.max(0px, well.width - 42px);
+            text: root.hear-state == 1 ? I18n.t("make.speakWait") : I18n.t("make.speakLast");
+            color: Theme.fg;
+            font-size: Theme.fs;
+            overflow: elide;
+        }
+        if root.hear-state == 3: Moving {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+        }
+    }
+    if root.hear-state == 2: Button {
+        danger: true;
+        glyph: Glyph.stop;
+        label: I18n.t("make.speakDone");
+        clicked => { root.press(MakeAct.dictate, -1); }
+    }
+}
+
 // A text of several lines that shows what the card holds.
 export component Writing inherits VerticalLayout {
     in property <string> value;
@@ -691,6 +788,7 @@ export component Dictated inherits VerticalLayout {
     in property <int> field;
     callback edited(text: string);
     callback press(act: MakeAct, row: int);
+    property <bool> heard: root.data.hear-field == root.field;
     spacing: 6px;
 
     Writing {
@@ -699,9 +797,13 @@ export component Dictated inherits VerticalLayout {
         enabled: root.enabled;
         edited(text) => { root.edited(text); }
     }
+    if root.heard: HearBar {
+        hear-state: root.data.hear-state;
+        press(act, row) => { root.press(act, row); }
+    }
     Row {
-        visible: root.enabled;
-        height: root.enabled ? self.preferred-height : 0px;
+        visible: root.enabled && !root.heard;
+        height: self.visible ? self.preferred-height : 0px;
         Mic {
             field: root.field;
             hear-field: root.data.hear-field;
