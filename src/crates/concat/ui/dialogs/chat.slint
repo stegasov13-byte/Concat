@@ -12,7 +12,7 @@ import { Button, CopyChip, Field } from "../primitives/modal.slint";
 import { PaneScroll } from "../workspace/pane.slint";
 import { Words } from "scene.slint";
 import {
-    MakeAct, MakeChangeRow, MakeData, MakeField, MakeSaidRow, Mic, Moving, Row, Spoken
+    Ears, HearBar, MakeAct, MakeChangeRow, MakeData, MakeField, MakeSaidRow, Mic, Moving, Row, Spoken
 } from "make-parts.slint";
 
 /// How many seconds Claude has been at it, counted on from what the program
@@ -579,7 +579,9 @@ component Asking inherits Rectangle {
     background: Theme.launch-well;
     border-radius: 12px;
     border-width: 1px;
-    border-color: words.has-focus ? Theme.accent : Theme.line-strong;
+    border-color: root.heard && root.data.hear-state == 2 ? (Ears.deaf ? Theme.warn : Theme.danger)
+        : root.heard || words.has-focus ? Theme.accent : Theme.line-strong;
+    property <bool> heard: root.data.hear-field == Spoken.question;
 
     VerticalLayout {
         padding: 10px;
@@ -644,7 +646,11 @@ component Asking inherits Rectangle {
                 font-size: Theme.fs;
             }
         }
-        HorizontalLayout {
+        if root.heard: HearBar {
+            hear-state: root.data.hear-state;
+            press(act, row) => { root.press(act, row); }
+        }
+        if !root.heard: HorizontalLayout {
             spacing: 6px;
             Button {
                 glyph: Glyph.image;

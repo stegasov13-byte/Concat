@@ -12,7 +12,7 @@ import { ChatView } from "chat.slint";
 import { FilmSide } from "film-side.slint";
 import { SceneRow, SceneSegments, SceneSelect, Words } from "scene.slint";
 import {
-    Dictated, MakeAct, MakeCardRow, MakeData, MakeField, MakePick, Mic, Moving, Row,
+    Dictated, HearBar, MakeAct, MakeCardRow, MakeData, MakeField, MakePick, Mic, Moving, Row,
     Spoken
 } from "make-parts.slint";
 
@@ -410,7 +410,7 @@ component CardView inherits Rectangle {
                 placeholder: I18n.t("make.wishHint");
                 edited(text) => { root.edited(MakeField.card-note, text); }
             }
-            Mic {
+            if root.data.hear-field != Spoken.card-note: Mic {
                 field: Spoken.card-note;
                 hear-field: root.data.hear-field;
                 hear-state: root.data.hear-state;
@@ -423,6 +423,10 @@ component CardView inherits Rectangle {
                 enabled: root.data.card-note != "" && !root.data.thinking;
                 clicked => { root.press(MakeAct.card-ask, root.card.at); }
             }
+        }
+        if root.card.editing && root.data.hear-field == Spoken.card-note: HearBar {
+            hear-state: root.data.hear-state;
+            press(act, row) => { root.press(act, row); }
         }
         if root.card.editing: HorizontalLayout {
             spacing: 6px;
@@ -1166,7 +1170,7 @@ component Library inherits Rectangle {
                 placeholder: I18n.t("make.search");
                 edited(text) => { root.edited(MakeField.shelf-query, text); }
             }
-            Mic {
+            if root.data.hear-field != Spoken.shelf: Mic {
                 field: Spoken.shelf;
                 hear-field: root.data.hear-field;
                 hear-state: root.data.hear-state;
@@ -1177,6 +1181,10 @@ component Library inherits Rectangle {
                 value: root.data.shelf-kind;
                 chosen(index) => { root.chose(MakePick.shelf-kind, index); }
             }
+        }
+        if root.data.hear-field == Spoken.shelf: HearBar {
+            hear-state: root.data.hear-state;
+            press(act, row) => { root.press(act, row); }
         }
         if root.data.shelf.length == 0: Words {
             text: I18n.t("make.libraryEmpty");
