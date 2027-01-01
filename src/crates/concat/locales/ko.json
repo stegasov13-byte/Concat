@@ -831,6 +831,7 @@
   "nav.backTo": "Back to: {0}",
   "nav.home": "Home",
   "nav.open": "Open",
+  "nav.otherLanguages": "Other languages",
   "paneSwitcher.addAPanel": "패널 추가",
   "paneSwitcher.changeWhatPanelShows": "이 패널의 내용을 바꾸거나 다른 패널 위로 끌어다 놓으세요",
   "paneSwitcher.inspector": "인스펙터",

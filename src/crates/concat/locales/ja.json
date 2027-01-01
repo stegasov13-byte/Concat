@@ -831,6 +831,7 @@
   "nav.backTo": "Back to: {0}",
   "nav.home": "Home",
   "nav.open": "Open",
+  "nav.otherLanguages": "Other languages",
   "paneSwitcher.addAPanel": "パネルを追加",
   "paneSwitcher.changeWhatPanelShows": "このパネルの表示内容を変えるか、別のパネルへドラッグします",
   "paneSwitcher.inspector": "インスペクター",

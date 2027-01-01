@@ -831,6 +831,7 @@
   "nav.backTo": "Back to: {0}",
   "nav.home": "Home",
   "nav.open": "Open",
+  "nav.otherLanguages": "Other languages",
   "paneSwitcher.addAPanel": "প্যানেল যোগ করুন",
   "paneSwitcher.changeWhatPanelShows": "এই প্যানেল কী দেখায় তা বদলান, অথবা এটিকে অন্য প্যানেলের ওপর টেনে নিন",
   "paneSwitcher.inspector": "ইন্সপেক্টর",

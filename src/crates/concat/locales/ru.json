@@ -831,6 +831,7 @@
   "nav.backTo": "Вернуться: {0}",
   "nav.home": "Главная",
   "nav.open": "Открыть",
+  "nav.otherLanguages": "Другие языки",
   "paneSwitcher.addAPanel": "Добавить панель",
   "paneSwitcher.changeWhatPanelShows": "Измените, что показывает эта панель, или перетащите её на другую",
   "paneSwitcher.inspector": "Инспектор",
