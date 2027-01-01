@@ -214,11 +214,11 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refused::NotText => f.write_str("this is not a Concat project: it is not text"),
+            Refused::NotText => f.write_str("this is not a Tarvelo Studio project: it is not text"),
             Refused::NotJson(why) => write!(f, "this project's file is damaged: {why}"),
-            Refused::NotAProject => f.write_str("this is not a Concat project"),
+            Refused::NotAProject => f.write_str("this is not a Tarvelo Studio project"),
             Refused::Earlier => f.write_str(
-                "this project was saved by an earlier Concat, whose projects this one does not open",
+                "this project was saved by an earlier version, whose projects this one does not open",
             ),
             Refused::Later(edition) => write!(
                 f,
