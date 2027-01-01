@@ -10,6 +10,7 @@
 //! of them, and every step is given only the parts it needs: all of them
 //! with every question would be a book each time.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -204,8 +205,40 @@ impl Skills {
         std::fs::read_to_string(self.path(name)).ok()
     }
 
+    /// Writes the skill `name` as the person wants it. What was there is
+    /// kept, so that it can be had back.
+    pub fn edit(&self, name: &str, text: &str) -> std::io::Result<()> {
+        match self.read(name) {
+            Some(held) if held == text => return Ok(()),
+            Some(held) => self.beside("before").write(name, &held)?,
+            None => {}
+        }
+        self.write(name, text)
+    }
+
+    /// The text of the skill `name` before it was changed last.
+    pub fn earlier(&self, name: &str) -> Option<String> {
+        self.beside("before").read(name)
+    }
+
+    /// Texts of the same skills, kept beside them: `before` is what was
+    /// there before the last change, `fetched` what the Claude app had.
+    fn beside(&self, folder: &str) -> Skills {
+        Skills {
+            folder: self.folder.join(folder),
+        }
+    }
+
+    /// What each skill is for, as the Claude app says it.
+    pub fn notes(&self) -> BTreeMap<String, String> {
+        std::fs::read_to_string(self.folder.join("notes.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
     /// Writes the skill `name`, whole or not at all.
-    pub fn write(&self, name: &str, text: &str) -> std::io::Result<()> {
+    fn write(&self, name: &str, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.folder)?;
         let path = self.path(name);
         let aside = path.with_extension("new");
@@ -233,11 +266,11 @@ impl Skills {
         }
     }
 
-    /// Copies the skills the Claude app on this computer keeps, over those
-    /// of the same name when `anew`. Returns how many came.
-    pub fn fetch(&self, anew: bool) -> std::io::Result<usize> {
+    /// The skills the Claude app on this computer keeps: the newest file of
+    /// each name.
+    fn kept_by_claude() -> BTreeMap<String, PathBuf> {
         let Some(home) = std::env::home_dir() else {
-            return Ok(0);
+            return BTreeMap::new();
         };
         let kept = [
             home.join("Library/Application Support/Claude/local-agent-mode-sessions"),
@@ -253,23 +286,96 @@ impl Skills {
                 .and_then(|held| held.modified())
                 .ok()
         });
-        let mut came = std::collections::BTreeSet::new();
-        for path in found {
-            let Some(name) = path
-                .parent()
-                .and_then(Path::file_name)
-                .map(|name| name.to_string_lossy().into_owned())
-            else {
-                continue;
-            };
-            if !anew && !came.contains(&name) && self.path(&name).exists() {
-                continue;
+        found
+            .into_iter()
+            .filter_map(|path| {
+                let name = path.parent()?.file_name()?.to_string_lossy().into_owned();
+                Some((name, path))
+            })
+            .collect()
+    }
+
+    /// Copies the skills the Claude app on this computer keeps, over those
+    /// of the same name when `anew`. One the person changed here is left as
+    /// it is, and named.
+    pub fn fetch(&self, anew: bool) -> std::io::Result<Fetched> {
+        self.take_over(&Skills::kept_by_claude(), anew, None)
+    }
+
+    /// Learns what the skills there are for, and which of them are as the
+    /// Claude app has them. None is changed, and none comes.
+    pub fn learn(&self) -> std::io::Result<Fetched> {
+        let held = self.names();
+        let mut found = Skills::kept_by_claude();
+        found.retain(|name, _| held.contains(&plain(name)));
+        self.take_over(&found, false, None)
+    }
+
+    /// Copies the Claude app's skill `name` over the one the person changed.
+    pub fn fetch_over(&self, name: &str) -> std::io::Result<Fetched> {
+        let mut found = Skills::kept_by_claude();
+        found.retain(|held, _| plain(held) == plain(name));
+        self.take_over(&found, true, Some(name))
+    }
+
+    fn take_over(
+        &self,
+        found: &BTreeMap<String, PathBuf>,
+        anew: bool,
+        over: Option<&str>,
+    ) -> std::io::Result<Fetched> {
+        let last = self.beside("fetched");
+        let mut notes = self.notes();
+        let mut done = Fetched::default();
+        for (name, path) in found {
+            let text = std::fs::read_to_string(path)?;
+            if let Some(note) = described(&text) {
+                notes.insert(plain(name), note);
             }
-            let text = std::fs::read_to_string(&path)?;
-            self.write(&name, body(&text).trim_start())?;
-            came.insert(name);
+            let text = body(&text).trim_start();
+            if let Some(held) = self.read(name) {
+                if held == text {
+                    last.write(name, text)?;
+                    done.came += usize::from(anew);
+                    continue;
+                }
+                if !anew {
+                    continue;
+                }
+                // Not what came from there the last time: it is the
+                // person's, or nobody knows.
+                if over.is_none() && last.read(name).as_deref() != Some(held.as_str()) {
+                    done.own.push(plain(name));
+                    continue;
+                }
+            }
+            self.edit(name, text)?;
+            last.write(name, text)?;
+            done.came += 1;
         }
-        Ok(came.len())
+        std::fs::create_dir_all(&self.folder)?;
+        std::fs::write(
+            self.folder.join("notes.json"),
+            serde_json::to_string_pretty(&notes)?,
+        )?;
+        Ok(done)
+    }
+
+    /// How many of the skills `names` one question has no room for.
+    pub fn too_many(&self, names: &[String]) -> usize {
+        let mut room = MOST;
+        names
+            .iter()
+            .filter_map(|name| self.read(name))
+            .filter(|text| {
+                let length = text.trim().chars().count();
+                let fits = length <= room;
+                if fits {
+                    room -= length;
+                }
+                !fits
+            })
+            .count()
     }
 
     /// The rules `step` is given: the parts of the project's `set`, and
@@ -332,6 +438,38 @@ fn find_skills(folder: &Path, deep: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// What a skill's file says it is for: the first sentence.
+fn described(text: &str) -> Option<String> {
+    let front = text.strip_prefix("---")?;
+    let front = &front[..front.find("\n---")?];
+    let mut lines = front
+        .lines()
+        .skip_while(|line| !line.starts_with("description:"));
+    let mut said = lines.next()?["description:".len()..].trim().to_owned();
+    if matches!(said.as_str(), "" | "|" | ">" | "|-" | ">-") {
+        said = lines
+            .take_while(|line| line.starts_with(' '))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    let said = said.trim_matches(['"', '\'']);
+    let first = said
+        .find(". ")
+        .map_or(said, |end| &said[..end])
+        .trim_end_matches('.');
+    (!first.is_empty()).then(|| first.to_owned())
+}
+
+/// What came from the Claude app.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fetched {
+    /// How many.
+    pub came: usize,
+    /// Those that stayed as the person changed them.
+    pub own: Vec<String>,
+}
+
 /// What a step is given to go by.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
@@ -352,10 +490,10 @@ pub struct Personal {
     /// Which of Claude's models does what.
     pub models: crate::eyes::Models,
     /// What a step is to come to, for those they wrote anew.
-    pub steps: std::collections::BTreeMap<usize, String>,
+    pub steps: BTreeMap<usize, String>,
     /// Skills given on top of a project's set, whole: to the step counted
     /// from 1, or with 0 to every one.
-    pub placed: std::collections::BTreeMap<String, usize>,
+    pub placed: BTreeMap<String, usize>,
     /// Whether somebody was signed in to Flow when it was last looked at.
     pub flow_signed: Option<bool>,
 }
@@ -487,6 +625,49 @@ mod tests {
         let rules = skills.rules("film", Step::Board, false, &["mine".to_owned()]);
         assert!(rules.cut);
         assert_eq!(skills.rules("none", Step::Board, false, &[]).text, "");
+    }
+
+    #[test]
+    fn what_the_person_changed_is_not_fetched_over() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let skills = Skills::open(folder.path());
+        let file = folder.path().join("SKILL.md");
+        let found = BTreeMap::from([("Titles".to_owned(), file.clone())]);
+        let claude = |text: &str| {
+            let text = format!("---\nname: x\ndescription: \"For titles. And more.\"\n---\n{text}");
+            std::fs::write(&file, text).expect("written");
+        };
+        let fetch = |anew, over| skills.take_over(&found, anew, over).expect("fetched");
+
+        claude("One");
+        assert_eq!(fetch(false, None).came, 1);
+        assert_eq!(skills.notes()["Titles"], "For titles");
+        claude("Two");
+        assert_eq!(fetch(true, None).came, 1);
+        assert_eq!(skills.read("Titles").as_deref(), Some("Two"));
+
+        skills.edit("Titles", "Mine").expect("written");
+        assert_eq!(skills.earlier("Titles").as_deref(), Some("Two"));
+        claude("Three");
+        assert_eq!(fetch(true, None).own, ["Titles"]);
+        assert_eq!(skills.read("Titles").as_deref(), Some("Mine"));
+        assert_eq!(fetch(true, Some("Titles")).came, 1);
+        assert_eq!(skills.read("Titles").as_deref(), Some("Three"));
+        assert_eq!(skills.earlier("Titles").as_deref(), Some("Mine"));
+        // What is beside them is not among them.
+        assert_eq!(skills.names(), ["Titles"]);
+    }
+
+    #[test]
+    fn skills_that_do_not_fit_are_counted() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let skills = Skills::open(folder.path());
+        skills.edit("a", &"x".repeat(MOST - 5)).expect("written");
+        skills.edit("b", "123456").expect("written");
+        skills.edit("c", "12345").expect("written");
+        let names = ["a", "b", "c"].map(str::to_owned);
+        assert_eq!(skills.too_many(&names), 1);
+        assert_eq!(skills.too_many(&names[1..]), 0);
     }
 
     #[test]
