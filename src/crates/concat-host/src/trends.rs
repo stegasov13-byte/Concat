@@ -426,7 +426,7 @@ pub fn channel_name(text: &str) -> Option<String> {
 }
 
 /// The day so many days after the first of 1970, "2026-12-30".
-fn day(days: i64) -> String {
+pub fn day(days: i64) -> String {
     // Years are counted from March: the odd day is then the last of one.
     let days = days + 719_468;
     let era = days.div_euclid(146_097);

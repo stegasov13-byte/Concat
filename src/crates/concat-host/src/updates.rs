@@ -36,15 +36,16 @@ use crate::dirs::AppDirs;
 use crate::models;
 
 /// The repository the releases are read from.
-pub const REPO: &str = "jub0t/Concat";
+pub const REPO: &str = "stegasov13-byte/Concat";
 
 /// The first release with a Version page: the earliest one a person can
 /// come back from, so the earliest one offered.
-pub const FIRST_SWITCHABLE: Version = Version::new(0, 2, 5);
+pub const FIRST_SWITCHABLE: Version = Version::new(0, 3, 0);
 
 /// GitHub's list of the repository's releases, newest first. A hundred
 /// covers years of releases at this pace.
-const RELEASES_URL: &str = "https://api.github.com/repos/jub0t/Concat/releases?per_page=100";
+const RELEASES_URL: &str =
+    "https://api.github.com/repos/stegasov13-byte/Concat/releases?per_page=100";
 
 /// A release's number: `0.2.5`. A tag carries a `v` in front of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -175,6 +176,77 @@ pub fn fetch_releases() -> Result<Vec<Release>, String> {
     releases_from_json(&get_text(RELEASES_URL)?)
 }
 
+/// A release newer than this build, with everything an update needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// Its number.
+    pub version: Version,
+    /// The day it was built, `2027-01-02`.
+    pub published: String,
+    /// What is new in it, a line each, in the language asked for.
+    pub notes: Vec<String>,
+    /// What to fetch.
+    pub package: Package,
+}
+
+/// Reads the newest release's manifest: what it offers a build of
+/// `current` on this machine, or `None` when it is not newer.
+pub fn offer_from_manifest(
+    json: &str,
+    current: Version,
+    (os, arch): (&str, &str),
+    kind: PackageKind,
+    language: &str,
+) -> Result<Option<Offer>, String> {
+    let value: serde_json::Value = serde_json::from_str(json)
+        .map_err(|error| format!("the release manifest does not read as JSON: {error}"))?;
+    let text = |name: &str| value.get(name).and_then(serde_json::Value::as_str);
+    let version = text("version")
+        .and_then(Version::parse)
+        .ok_or_else(|| "the release manifest has no version".to_owned())?;
+    if version <= current {
+        return Ok(None);
+    }
+    let package = package_from_manifest(json, os, arch, kind)?;
+    // What is run from here comes from this program's own releases.
+    if !package
+        .url
+        .starts_with(&format!("https://github.com/{REPO}/releases/download/"))
+    {
+        return Err(format!("the package is somewhere else: {}", package.url));
+    }
+    let notes = value
+        .get("notes")
+        .and_then(|notes| notes.get(language).or_else(|| notes.get("en")))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|line| Some(line.as_str()?.to_owned()))
+        .collect();
+    Ok(Some(Offer {
+        version,
+        published: text("published").unwrap_or_default().to_owned(),
+        notes,
+        package,
+    }))
+}
+
+/// Asks the newest release what it offers this build.
+pub fn look(language: &str) -> Result<Option<Offer>, String> {
+    let Ok(kind) = installed_as() else {
+        return Ok(None);
+    };
+    offer_from_manifest(
+        &get_text(&format!(
+            "https://github.com/{REPO}/releases/latest/download/manifest.json"
+        ))?,
+        Version::current(),
+        (std::env::consts::OS, std::env::consts::ARCH),
+        kind,
+        language,
+    )
+}
+
 /// Where this build sits among the releases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
@@ -252,9 +324,9 @@ pub fn installed_as() -> Result<PackageKind, Fixed> {
     static KNOWN: OnceLock<Result<PackageKind, Fixed>> = OnceLock::new();
     *KNOWN.get_or_init(|| {
         if cfg!(target_os = "macos") {
-            // Tarvelo Studio is not in Concat's releases: one of those put
-            // in its place would be the other program.
-            Err(Fixed::NotFromPackage)
+            own_bundle()
+                .map(|_| PackageKind::Dmg)
+                .ok_or(Fixed::NotFromPackage)
         } else if cfg!(target_os = "windows") {
             let dir = std::env::current_exe()
                 .ok()
@@ -549,8 +621,59 @@ fn replace_from_dmg(dmg: &Path) -> Result<Installed, String> {
     }
 }
 
-/// The app in `mount` copied beside `bundle`, then swapped in; the old
-/// bundle is put back if the swap fails halfway.
+/// Whether the app in `bundle` is whole and starts: its signature holds,
+/// and its program says which version it is. The program and every library
+/// it links are loaded for that.
+fn starts(bundle: &Path) -> Result<(), String> {
+    run(Command::new("codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(bundle))?;
+    run(Command::new(bundle.join("Contents/MacOS/concat")).arg("--version"))
+}
+
+/// Where the build an update took the place of waits until the new one has
+/// started.
+fn retired(bundle: &Path) -> PathBuf {
+    bundle.with_extension("app.old")
+}
+
+/// Where a new build that did not start is put out of the way.
+fn failed(bundle: &Path) -> PathBuf {
+    bundle.with_extension("app.failed")
+}
+
+/// The file a build that an update put in place writes once it is up.
+fn arrival(dirs: &AppDirs) -> PathBuf {
+    folder(dirs).join("started")
+}
+
+/// This build is up: says so to [`relaunch`]'s watch, and clears away what
+/// its update left.
+pub fn arrived(dirs: &AppDirs) {
+    let folder = folder(dirs);
+    if !folder.is_dir() {
+        return;
+    }
+    if let Err(error) = std::fs::write(arrival(dirs), Version::current().to_string()) {
+        log::warn!("update: could not say that this build is up: {error}");
+        return;
+    }
+    if let Some(bundle) = own_bundle() {
+        for left in [retired(&bundle), failed(&bundle)] {
+            let _ = std::fs::remove_dir_all(left);
+        }
+    }
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|end| end == "dmg") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// The app in `mount` copied beside `bundle`, then swapped in once it was
+/// seen to start; the old bundle is put back if the swap fails halfway, and
+/// kept beside it until the new one is up.
 fn swap_bundle(mount: &Path, bundle: &Path) -> Result<(), String> {
     let fresh = std::fs::read_dir(mount)
         .map_err(|error| format!("could not read the disk image: {error}"))?
@@ -559,12 +682,21 @@ fn swap_bundle(mount: &Path, bundle: &Path) -> Result<(), String> {
         .find(|path| path.extension().is_some_and(|extension| extension == "app"))
         .ok_or_else(|| "the disk image holds no app".to_owned())?;
     let staged = bundle.with_extension("app.new");
-    let retired = bundle.with_extension("app.old");
+    let retired = retired(bundle);
     let _ = std::fs::remove_dir_all(&staged);
     let _ = std::fs::remove_dir_all(&retired);
     // ditto, not a copy of our own: it keeps the bundle's signature,
     // its links and its resource forks as the Finder would.
     run(Command::new("ditto").arg(&fresh).arg(&staged))?;
+    // The bundle came off the network, and Gatekeeper would refuse an
+    // unsigned one for that - the README's own advice for a first install.
+    let _ = run(Command::new("xattr")
+        .args(["-dr", "com.apple.quarantine"])
+        .arg(&staged));
+    if let Err(error) = starts(&staged) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(format!("the new app does not start: {error}"));
+    }
     std::fs::rename(bundle, &retired)
         .map_err(|error| format!("could not move {} aside: {error}", bundle.display()))?;
     if let Err(error) = std::fs::rename(&staged, bundle) {
@@ -572,12 +704,6 @@ fn swap_bundle(mount: &Path, bundle: &Path) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&staged);
         return Err(format!("could not put the new app in place: {error}"));
     }
-    let _ = std::fs::remove_dir_all(&retired);
-    // The bundle came off the network, and Gatekeeper would refuse an
-    // unsigned one for that - the README's own advice for a first install.
-    let _ = run(Command::new("xattr")
-        .args(["-dr", "com.apple.quarantine"])
-        .arg(bundle));
     Ok(())
 }
 
@@ -604,16 +730,43 @@ fn replace_appimage(package: &Path) -> Result<Installed, String> {
     Ok(Installed::Replaced)
 }
 
-/// Starts the build now in place a moment from now, so the caller can quit
-/// first. Nothing on Windows, where the installer offers to start the app
-/// itself.
-pub fn relaunch() -> Result<(), String> {
+/// Starts the new bundle `$0` once the process `$3` is gone, and waits for
+/// it to write `$2`. When it has not within `$4` seconds and is not running
+/// either, the old one, `$1`, is put back and started, and the new one is
+/// left at `$5`. It only moves things: [`arrived`] clears them away.
+const WATCH: &str = r#"
+i=0
+while kill -0 "$3" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+open -n "$0"
+i=0
+while [ $i -lt "$4" ]; do
+  [ -f "$2" ] && exit 0
+  sleep 1
+  i=$((i+1))
+done
+ps -axo command= | grep -F -- "$0/Contents/MacOS/" | grep -v -F grep >/dev/null && exit 0
+[ -d "$1" ] || exit 1
+mv "$0" "$5" && mv "$1" "$0"
+open -n "$0"
+"#;
+
+/// Starts the build now in place once this one has quit, and the one before
+/// it again when the new one does not come up; see [`arrived`]. Nothing on
+/// Windows, where the installer offers to start the app itself.
+pub fn relaunch(dirs: &AppDirs) -> Result<(), String> {
     if cfg!(target_os = "macos") {
         let bundle = own_bundle().ok_or_else(|| "not running from an app bundle".to_owned())?;
+        let _ = std::fs::remove_file(arrival(dirs));
+        let _ = std::fs::remove_dir_all(failed(&bundle));
         detach(
             Command::new("sh")
-                .args(["-c", "sleep 1; open -n \"$0\""])
-                .arg(bundle),
+                .args(["-c", WATCH])
+                .arg(&bundle)
+                .arg(retired(&bundle))
+                .arg(arrival(dirs))
+                .arg(std::process::id().to_string())
+                .arg("90")
+                .arg(failed(&bundle)),
         )
     } else if cfg!(target_os = "linux") {
         let target = std::env::var_os("APPIMAGE")
@@ -752,6 +905,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_newer_release_of_our_own_is_offered() {
+        let manifest = |version: &str, repo: &str| {
+            format!(
+                r#"{{"version":"{version}","published":"2027-01-02",
+                "notes":{{"en":["New"],"ru":["Новое","Ещё"]}},
+                "binaries":{{"macos":{{"x86_64":{{"dmg":{{"file":"T.dmg",
+                "url":"https://github.com/{repo}/releases/download/v{version}/T.dmg",
+                "bytes":5,"sha256":"ab"}}}}}}}}}}"#
+            )
+        };
+        let read = |json: &str, language: &str| {
+            let here = Version::new(0, 3, 0);
+            offer_from_manifest(json, here, ("macos", "x86_64"), PackageKind::Dmg, language)
+        };
+        assert_eq!(read(&manifest("0.3.0", REPO), "ru"), Ok(None));
+        assert_eq!(read(&manifest("0.2.9", REPO), "ru"), Ok(None));
+        let offer = read(&manifest("0.3.1", REPO), "ru")
+            .expect("it reads")
+            .expect("it is newer");
+        assert_eq!(offer.version, Version::new(0, 3, 1));
+        assert_eq!(offer.notes, ["Новое", "Ещё"]);
+        assert_eq!(offer.package.bytes, 5);
+        let other = read(&manifest("0.3.1", REPO), "fr").expect("it reads");
+        assert_eq!(other.expect("newer").notes, ["New"]);
+        assert!(read(&manifest("0.3.1", "someone/else"), "ru").is_err());
+        assert!(read("{}", "ru").is_err());
+    }
+
+    /// A bundle whose program is a script that ends with `status`.
+    #[cfg(target_os = "macos")]
+    fn app(at: &Path, says: &str, status: u8) {
+        use std::os::unix::fs::PermissionsExt;
+        let program = at.join("Contents/MacOS/concat");
+        std::fs::create_dir_all(program.parent().expect("a folder")).expect("a folder");
+        std::fs::write(
+            at.join("Contents/Info.plist"),
+            r#"<?xml version="1.0"?><plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>concat</string>
+            <key>CFBundleIdentifier</key><string>test.tarvelo</string>
+            </dict></plist>"#,
+        )
+        .expect("a plist");
+        std::fs::write(&program, format!("#!/bin/sh\necho {says}\nexit {status}\n"))
+            .expect("a program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("it runs");
+        run(Command::new("codesign")
+            .args(["--force", "-s", "-"])
+            .arg(at))
+        .expect("signed");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_that_starts_takes_the_place_and_one_that_does_not_is_refused() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let image = folder.path().join("image");
+        let bundle = folder.path().join("Tarvelo Studio.app");
+        app(&bundle, "old", 0);
+        let said = |bundle: &Path| {
+            std::fs::read_to_string(bundle.join("Contents/MacOS/concat")).expect("a program")
+        };
+
+        app(&image.join("Tarvelo Studio.app"), "broken", 1);
+        assert!(swap_bundle(&image, &bundle).is_err());
+        assert!(said(&bundle).contains("old"));
+        assert!(!bundle.with_extension("app.new").exists());
+
+        std::fs::remove_dir_all(&image).expect("gone");
+        app(&image.join("Tarvelo Studio.app"), "new", 0);
+        swap_bundle(&image, &bundle).expect("swapped");
+        assert!(said(&bundle).contains("new"));
+        // The one before it is there until the new one is up.
+        assert!(said(&retired(&bundle)).contains("old"));
+    }
+
+    #[test]
     fn a_version_reads_a_tag_and_orders_by_its_numbers() {
         assert_eq!(Version::parse("v0.2.5"), Some(Version::new(0, 2, 5)));
         assert_eq!(Version::parse("0.2.5"), Some(Version::new(0, 2, 5)));
@@ -770,12 +1000,12 @@ mod tests {
 
     const RELEASES: &str = r#"[
         {"tag_name": "nightly", "draft": false, "prerelease": true, "published_at": "2026-10-03T01:00:00Z"},
-        {"tag_name": "v0.2.7", "draft": true, "prerelease": false, "published_at": null},
-        {"tag_name": "v0.3.0-beta.1", "draft": false, "prerelease": true, "published_at": "2026-10-02T12:00:00Z"},
-        {"tag_name": "v0.2.5", "draft": false, "prerelease": false, "published_at": "2026-09-28T09:30:00Z"},
-        {"tag_name": "v0.2.6", "draft": false, "prerelease": false, "published_at": "2026-10-01T17:34:02Z"},
-        {"tag_name": "v0.2.4", "draft": false, "prerelease": false, "published_at": "2026-09-24T17:34:02Z"},
-        {"tag_name": "v0.2.6", "draft": false, "prerelease": false, "published_at": "2026-10-01T17:34:02Z"}
+        {"tag_name": "v0.3.2", "draft": true, "prerelease": false, "published_at": null},
+        {"tag_name": "v0.4.0-beta.1", "draft": false, "prerelease": true, "published_at": "2026-10-02T12:00:00Z"},
+        {"tag_name": "v0.3.0", "draft": false, "prerelease": false, "published_at": "2026-09-28T09:30:00Z"},
+        {"tag_name": "v0.3.1", "draft": false, "prerelease": false, "published_at": "2026-10-01T17:34:02Z"},
+        {"tag_name": "v0.2.9", "draft": false, "prerelease": false, "published_at": "2026-09-24T17:34:02Z"},
+        {"tag_name": "v0.3.1", "draft": false, "prerelease": false, "published_at": "2026-10-01T17:34:02Z"}
     ]"#;
 
     #[test]
@@ -785,8 +1015,8 @@ mod tests {
             .iter()
             .map(|release| release.version.to_string())
             .collect();
-        assert_eq!(versions, ["0.2.6", "0.2.5"]);
-        assert_eq!(releases[0].tag, "v0.2.6");
+        assert_eq!(versions, ["0.3.1", "0.3.0"]);
+        assert_eq!(releases[0].tag, "v0.3.1");
         assert_eq!(releases[0].published, "2026-10-01");
         assert_eq!(releases[1].published, "2026-09-28");
         assert!(releases_from_json("[]").expect("reads").is_empty());
@@ -804,12 +1034,12 @@ mod tests {
     fn standing_says_where_this_build_sits() {
         let releases = releases_from_json(RELEASES).expect("reads");
         assert_eq!(
-            standing(Version::new(0, 2, 5), &releases),
-            Standing::Behind(Version::new(0, 2, 6))
+            standing(Version::new(0, 3, 0), &releases),
+            Standing::Behind(Version::new(0, 3, 1))
         );
-        assert_eq!(standing(Version::new(0, 2, 6), &releases), Standing::Latest);
-        assert_eq!(standing(Version::new(0, 2, 7), &releases), Standing::Ahead);
-        assert_eq!(standing(Version::new(0, 2, 6), &[]), Standing::NoReleases);
+        assert_eq!(standing(Version::new(0, 3, 1), &releases), Standing::Latest);
+        assert_eq!(standing(Version::new(0, 3, 2), &releases), Standing::Ahead);
+        assert_eq!(standing(Version::new(0, 3, 1), &[]), Standing::NoReleases);
     }
 
     const MANIFEST: &str = r#"{
@@ -904,7 +1134,7 @@ mod tests {
         }
         assert_eq!(
             manifest_url("v0.2.6"),
-            "https://github.com/jub0t/Concat/releases/download/v0.2.6/manifest.json"
+            "https://github.com/stegasov13-byte/Concat/releases/download/v0.2.6/manifest.json"
         );
     }
 

@@ -654,6 +654,8 @@ fn read<T: serde::de::DeserializeOwned>(answer: Value) -> Result<T, EyesError> {
 
 /// What the chat knows of the project it is about.
 pub struct Topic {
+    /// No film is open: a question or a task of any kind.
+    pub free: bool,
     /// The project, the step, the clip selected, in plain words.
     pub about: String,
     /// What Claude follows: the person's instruction, then the project's,
@@ -790,7 +792,7 @@ The changes. Fields that a change does not name stay empty or 0:
 - card: a picture, a voice's lines, a clip or a cover. `name` as it is listed under The project; a name that is not listed makes a new card, and then `step` (2 pictures, 4 voices, 5 clips, 7 the cover) and `kind` are needed. `text` is the complete prompt or the complete lines, with everything that was not to change kept word for word; `seconds` a clip's length; `uses` the files the text refers to as @Image1, @Audio1, each by the name it is listed under. When the person put a picture beside the question that is to be the card's own finished picture, list it in `uses` with the reference "own" and the file's name.
 - card_remove: `name`.
 - rule: `text` is one line to keep to in every project from now on; only when the person says that it holds always, or asks you to remember it. project_rule: the same for this project only.
-- skill: a skill is a longer text of rules for one kind of work, by its `name`. `text` alone writes a new skill, or is added at the end of the one of that name. With `old`, a passage copied exactly from the skill, `text` takes that passage's place. Write a new skill in full, clearly divided under headings, so that somebody who knows nothing of this chat can work by it.
+- skill: a skill is a longer text of rules for one kind of work, by its `name`. `text` alone writes a new skill, or is added at the end of the one of that name. With `old`, a passage copied exactly from the skill, `text` takes that passage's place; choose the passage no longer than it has to be. `kind` names the section it is in, in two or three words. The program shows the person what was there and what will be, and changes the skill when they agree: say that you suggest it, not that it is done. Write a new skill in full, clearly divided under headings, so that somebody who knows nothing of this chat can work by it.
 - film: `text` the shape like "9:16", `seconds` the length, `kind` the network. Never choose the network yourself.
 - step: `step` to look at another step.
 - prepare: write the cards of step `step` (2, 4, 5 or 7) from what is accepted.
@@ -799,7 +801,20 @@ The changes. Fields that a change does not name stay empty or 0:
 - clip_split: `name` the clip's id, `from` the second on the timeline. clip_remove: `name`. clip_trim: `name`, `from` and `to` its new ends in seconds on the timeline, within what it is now. clip_move: `name`, `from` its new beginning. clip_volume: `name`, `seconds` the loudness, 1 as it is, 0 silent. title: `text`, `from`, `to`. undo: takes the last edit back.
 - redo: a part of the selected clip is generated anew: `from` and `to` in seconds of the clip, `text` what has to be different.
 
-What was accepted is changed only when the person asks for exactly that. What you write into `text` is ready to use, with no remarks to the person in it. Do not put into `answer` what is in a change already: say in a sentence or two what you changed and why. Write plainly, without technical words; short paragraphs, a list where there is a list, **bold** for the few words that matter."#;
+What was accepted is changed only when the person asks for exactly that. What you write into `text` is ready to use, with no remarks to the person in it. Do not put into `answer` what is in a change already: say in a sentence or two what you changed and why. Write plainly, without technical words; short paragraphs, a list where there is a list, **bold** for the few words that matter. An answer of more than a few sentences is divided: each part begins with a short heading of its own (## and two to four words)."#;
+
+/// The same where no film is open.
+const TALK: &str = r#"You are the assistant inside Tarvelo Studio, a video editor in which a person makes short films. This is the chat for everything that belongs to no film: questions, ideas, texts, and work on the person's skills. They simply talk, often dictated, with misheard words and mistakes, and you work out what they mean. Only when two readings would lead to really different results ask one short question.
+
+You answer with `answer`, what the person reads, and `changes`, what the program is to do. What is not in `changes` does not happen: never say that you changed or wrote down something without the change for it. Leave `changes` empty when nothing is to change.
+
+The changes. Fields that a change does not name stay empty or 0:
+- skill: a skill is a longer text of rules for one kind of work, by its `name`. `text` alone writes a new skill, or is added at the end of the one of that name. With `old`, a passage copied exactly from the skill, `text` takes that passage's place; choose the passage no longer than it has to be. `kind` names the section it is in, in two or three words. The program shows the person what was there and what will be, and changes the skill when they agree: say that you suggest it, not that it is done. Several passages are several changes. Write a new skill in full, clearly divided under headings, so that somebody who knows nothing of this chat can work by it.
+- rule: `text` is one line to keep to in every project from now on; only when the person says that it holds always, or asks you to remember it.
+
+A skill's text is shown to you when the person chose it for this chat or names it. When you need one that is not shown, say which one they should choose with the button Skill. A film is begun on the main page, not here: say so when they want one.
+
+What you write into `text` is ready to use, with no remarks to the person in it. Do not put into `answer` what is in a change already. Write plainly, without technical words; short paragraphs, a list where there is a list, **bold** for the few words that matter. An answer of more than a few sentences is divided: each part begins with a short heading of its own (## and two to four words)."#;
 
 /// Answers `question` in the chat about `topic`. `live` is told the answer
 /// as far as it is written.
@@ -810,7 +825,7 @@ pub fn chat(
     cancel: &AtomicBool,
     live: &dyn Fn(String),
 ) -> Result<Reply, EyesError> {
-    let mut task = format!("{CHAT}\n");
+    let mut task = format!("{}\n", if topic.free { TALK } else { CHAT });
     if !topic.rules.is_empty() {
         task.push_str(&format!(
             "\nWhat the person set down for you, the more particular first; what they say in the \
@@ -819,7 +834,12 @@ pub fn chat(
         ));
     }
     task.push_str(&format!(
-        "\nThe project now:\n<project>\n{}\n</project>\n",
+        "\n{}:\n<project>\n{}\n</project>\n",
+        if topic.free {
+            "What there is"
+        } else {
+            "The project now"
+        },
         topic.about
     ));
     if !topic.before.is_empty() {
@@ -854,7 +874,10 @@ pub fn chat(
     let text = || json!({ "type": "string" });
     let amount = || json!({ "type": "number" });
     let change = object(json!({
-        "what": { "type": "string", "enum": WHATS },
+        "what": {
+            "type": "string",
+            "enum": if topic.free { &["skill", "rule"] } else { WHATS },
+        },
         "name": text(),
         "kind": text(),
         "step": { "type": "integer", "minimum": 0, "maximum": 7 },
@@ -965,75 +988,6 @@ fn lately(days: i64) -> String {
         7 => "this week".to_owned(),
         _ => format!("in the last {days} days"),
     }
-}
-
-/// Looks at the clips watched most in the last `days`, says why each does
-/// well, on it, and returns what they have in common.
-pub fn study(
-    clips: &mut [Clip],
-    days: i64,
-    language: &str,
-    cancel: &AtomicBool,
-) -> Result<Study, EyesError> {
-    #[derive(Deserialize)]
-    struct Why {
-        number: usize,
-        why: String,
-        kind: String,
-        title: String,
-    }
-    #[derive(Deserialize)]
-    struct Studied {
-        summary: String,
-        works: Vec<String>,
-        ideas: Vec<String>,
-        clips: Vec<Why>,
-    }
-    let (list, shown) = listed(clips);
-    let when = lately(days);
-    let task = format!(
-        "These are Instagram clips that did well {when} and could be made with AI. The person \
-         makes short vertical films with AI, with a story and dialogue, and wants to know why these do well \
-         and what of it to use. You have their numbers, their descriptions and their covers; you have \
-         not seen or heard the clips, so call a guess a guess.\n\
-         - clips: for every clip, by its number, why it does well, in one or two sentences: what \
-         holds the viewer in the first second, what it is about, what makes people comment or \
-         send it on. Compare likes and comments with the views. When it does well only because \
-         of who made it or because of an event, say so. kind: what sort of clip it is, in one or \
-         two words, such as cartoon, commercial, skit. title: what holds the viewer, as a headline \
-         of no more than seven words.\n\
-         - summary: what these clips are about, taken together, in two or three sentences.\n\
-         - works: three to six things several of them have in common, each with the numbers of \
-         the clips it is seen in.\n\
-         - ideas: three to five ideas for the person's own films with these means, each in one \
-         or two sentences, with the number of the clip it comes from. Do not copy a clip.\n\n\
-         CLIPS:\n<<<\n{list}>>>"
-    );
-    let text = || json!({ "type": "string" });
-    let schema = object(json!({
-        "summary": text(),
-        "works": { "type": "array", "items": text() },
-        "ideas": { "type": "array", "items": text() },
-        "clips": { "type": "array", "items": object(json!({
-            "number": { "type": "integer", "minimum": 1 },
-            "why": text(),
-            "kind": text(),
-            "title": text(),
-        })) },
-    }));
-    let studied: Studied = read(look(Work::Look, &task, &shown, &schema, language, cancel)?)?;
-    for told in studied.clips {
-        if let Some(clip) = told.number.checked_sub(1).and_then(|at| clips.get_mut(at)) {
-            clip.why = told.why;
-            clip.kind = told.kind;
-            clip.title = told.title;
-        }
-    }
-    Ok(Study {
-        summary: studied.summary,
-        works: studied.works,
-        ideas: studied.ideas,
-    })
 }
 
 /// What Claude says of a shot, by its number.
