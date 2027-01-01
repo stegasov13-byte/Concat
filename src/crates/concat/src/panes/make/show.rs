@@ -99,7 +99,7 @@ fn tenth(number: f64) -> String {
 }
 
 /// A number short enough for a card.
-fn short(number: Option<u64>) -> String {
+pub(super) fn short(number: Option<u64>) -> String {
     match number {
         None => "–".to_owned(),
         Some(number @ 0..10_000) => grouped(number),
@@ -128,7 +128,7 @@ fn short_day(day: &str) -> String {
 }
 
 /// How long ago `day` was, and which day it was.
-fn since(day: &str) -> String {
+pub(super) fn since(day: &str) -> String {
     let ago = match concat_host::trends::days_since(day) {
         None => return short_day(day),
         Some(0) => t("format.today"),
@@ -152,7 +152,7 @@ pub(super) fn step_name(step: Step) -> String {
 }
 
 /// What a card is of.
-fn kind_name(kind: &str) -> String {
+pub(super) fn kind_name(kind: &str) -> String {
     match kind {
         "character" => t("make.character"),
         "location" => t("make.location"),
@@ -339,7 +339,7 @@ impl MakePane {
     }
 
     /// What is going on, in a line; nothing while nothing is.
-    fn doing(&self) -> String {
+    pub(super) fn doing(&self) -> String {
         if self.preparing {
             t("make.writingCards")
         } else if self.thinking.is_some() {
@@ -357,12 +357,13 @@ impl MakePane {
                 1 => t("make.readingReels"),
                 2 => t("make.publishing"),
                 3 => t("make.fetchingReel"),
+                4 => t("unique.making"),
                 _ => String::new(),
             }
         }
     }
 
-    fn said_rows(&self) -> (Vec<MakeSaidRow>, Vec<MakeChangeRow>) {
+    pub(super) fn said_rows(&self) -> (Vec<MakeSaidRow>, Vec<MakeChangeRow>) {
         let mut changes = Vec::new();
         let said = self
             .steps
@@ -1111,6 +1112,18 @@ impl MakePane {
         data.confirm = match &self.confirm {
             None => String::new(),
             Some(Confirm::Cards(ids, total)) => tf("make.confirmCards", &[&ids.len(), total]),
+            Some(Confirm::Again(reel)) => {
+                let first: String = reel.caption.lines().next().unwrap_or("").into();
+                let mut short: String = first.chars().take(60).collect();
+                if short.len() < first.len() {
+                    short.push('…');
+                }
+                let name = self.out.profile.as_ref().map(|profile| &profile.name);
+                tf(
+                    "make.confirmAgain",
+                    &[&reel.day, &short, &name.cloned().unwrap_or_default()],
+                )
+            }
             Some(Confirm::Publish) => tf(
                 "make.confirmPublish",
                 &[
