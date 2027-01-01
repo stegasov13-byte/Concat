@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+import { I18n } from "../i18n.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Theme } from "../theme/theme.slint";
+import { ThinScrollbar } from "../primitives/scrollbar.slint";
+
+// The interface's language: the button for it in the strip, and the list
+// under it.
+
+export struct LanguageRow {
+    code: string,
+    /// In the language itself: whoever is stranded in one they cannot read
+    /// finds their own.
+    name: string,
+    /// Where it is among the languages Settings offers.
+    at: int,
+}
+
+export global Languages {
+    /// The three this program is written in, and all the others.
+    in property <[LanguageRow]> first;
+    in property <[LanguageRow]> others;
+    in-out property <bool> open;
+    in-out property <bool> all;
+    /// The right edge of the button, in the window.
+    in-out property <length> edge;
+}
+
+export component LanguagePill inherits Rectangle {
+    width: text.preferred-width + 38px;
+    height: 26px;
+    border-radius: 13px;
+    background: touch.has-hover || Languages.open ? Theme.line-strong : Theme.field;
+    accessible-role: button;
+    accessible-label: I18n.t("settings.language");
+    accessible-action-default => { touch.clicked(); }
+
+    Icon {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        glyph: Glyph.globe;
+        size: 13px;
+        tint: Theme.fg;
+    }
+    text := Text {
+        x: 27px;
+        y: (parent.height - self.height) / 2;
+        text: I18n.lang.to-uppercase();
+        color: Theme.fg;
+        font-size: Theme.fs;
+        font-weight: 600;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            Languages.edge = root.absolute-position.x + root.width;
+            Languages.all = false;
+            Languages.open = true;
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> label;
+    in property <bool> chosen;
+    in property <bool> quiet;
+    in property <Glyph> glyph: Glyph.check;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 9px;
+    background: root.chosen || touch.has-hover ? Theme.field : Colors.transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Text {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 44px;
+        text: root.label;
+        color: root.quiet ? Theme.fg-muted : Theme.fg;
+        font-size: Theme.fs-lg;
+        font-weight: root.chosen ? 600 : 500;
+        overflow: elide;
+    }
+    if root.chosen || root.quiet: Icon {
+        x: parent.width - 26px;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 14px;
+        tint: root.quiet ? Theme.fg-muted : Theme.accent;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LanguageCard inherits Rectangle {
+    callback chosen(at: int);
+
+    width: 210px;
+    height: body.preferred-height;
+    border-radius: 14px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000080;
+
+    // Nothing behind the card is pressed through it.
+    TouchArea { }
+
+    body := VerticalLayout {
+        padding: 6px;
+        spacing: 2px;
+        for row in Languages.first: Row {
+            label: row.name;
+            chosen: row.code == I18n.lang;
+            clicked => { root.chosen(row.at); }
+        }
+        VerticalLayout {
+            padding: 4px;
+            padding-left: 8px;
+            padding-right: 8px;
+            Rectangle { height: 1px; background: Theme.line; }
+        }
+        Row {
+            label: I18n.t("nav.otherLanguages");
+            quiet: true;
+            glyph: Languages.all ? Glyph.chevron-down : Glyph.chevron-right;
+            clicked => { Languages.all = !Languages.all; }
+        }
+        if Languages.all: Rectangle {
+            height: 260px;
+            clip: true;
+            list := Flickable {
+                viewport-height: 34px * Languages.others.length;
+                for row[i] in Languages.others: Row {
+                    x: 0;
+                    y: 34px * i;
+                    width: list.width - 10px;
+                    label: row.name;
+                    chosen: row.code == I18n.lang;
+                    clicked => { root.chosen(row.at); }
+                }
+            }
+            ThinScrollbar {
+                x: parent.width - self.width;
+                y: 0;
+                height: parent.height;
+                viewport: list.height;
+                content: list.viewport-height;
+                offset: -list.viewport-y;
+                scrolled(offset) => { list.viewport-y = -offset; }
+            }
+        }
+    }
+}
