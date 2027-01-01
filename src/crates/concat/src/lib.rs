@@ -95,6 +95,7 @@ use panes::export::ExportMsg;
 use panes::make::MakeMsg;
 use panes::media_bin::MediaMsg;
 use panes::monitor::MonitorMsg;
+use panes::phone::PhoneMsg;
 use panes::project::ProjectMsg;
 use panes::relink::RelinkMsg;
 use panes::scene::SceneMsg;
@@ -2308,6 +2309,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     ));
     app.on_make_chose(on_window!(|state, pick: ui::MakePick, index: i32| {
         state.handle(Msg::Make(MakeMsg::Chose(pick, index)));
+    }));
+
+    app.on_phone_press(on_window!(|state, act: ui::PhoneAct, row: i32| {
+        state.handle(Msg::Phone(PhoneMsg::Press(act, row)));
     }));
 
     // ── the scene card ──

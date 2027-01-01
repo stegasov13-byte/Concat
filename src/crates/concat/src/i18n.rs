@@ -31,9 +31,10 @@
 //! by the English itself, still loads: each English line is read as the
 //! key `en.json` gives it.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use concat_host::AppDirs;
 
@@ -231,8 +232,52 @@ pub fn select(code: &str, dirs: &AppDirs) {
     }
 }
 
+thread_local! {
+    /// The language of what is being made on this thread, where that is not
+    /// the interface's.
+    static MEANWHILE: RefCell<Option<Arc<Catalog>>> = const { RefCell::new(None) };
+}
+
+/// Does `work` with its words in the shipped language `code`, whatever the
+/// interface is in: for a page that is read elsewhere.
+pub fn in_language<T>(code: &str, work: impl FnOnce() -> T) -> T {
+    static READ: Mutex<Option<Arc<Catalog>>> = Mutex::new(None);
+    /// Puts back what was there, also when the work panics.
+    struct Back(Option<Arc<Catalog>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            MEANWHILE.set(self.0.take());
+        }
+    }
+    let catalog = {
+        let mut read = READ.lock().unwrap_or_else(|held| held.into_inner());
+        match read.as_ref().filter(|held| held.code == code) {
+            Some(held) => Arc::clone(held),
+            None => {
+                let strings = BUILT_IN
+                    .iter()
+                    .find(|(held, _)| *held == code)
+                    .and_then(|(_, text)| parse(text))
+                    .map(|(_, strings)| strings)
+                    .unwrap_or_default();
+                let made = Arc::new(Catalog {
+                    code: code.to_owned(),
+                    strings,
+                });
+                *read = Some(Arc::clone(&made));
+                made
+            }
+        }
+    };
+    let _back = Back(MEANWHILE.replace(Some(catalog)));
+    work()
+}
+
 /// The code of the language the interface is in.
 pub fn current() -> String {
+    if let Some(code) = MEANWHILE.with_borrow(|held| held.as_ref().map(|held| held.code.clone())) {
+        return code;
+    }
     active()
         .read()
         .ok()
@@ -250,6 +295,9 @@ pub fn t(key: &str) -> String {
 
 /// The active language's line for `key`, if it has one.
 fn translated(key: &str) -> Option<String> {
+    if let Some(held) = MEANWHILE.with_borrow(Clone::clone) {
+        return held.strings.get(key).cloned();
+    }
     active()
         .read()
         .ok()

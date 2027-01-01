@@ -449,6 +449,9 @@ pub struct Preferences {
     /// The Concat API on a socket while the window is open.
     #[serde(default)]
     pub server: ServerPrefs,
+    /// The remote control for the person's phone.
+    #[serde(default)]
+    pub phone: PhonePrefs,
     /// The look new titles start from and generated captions are set in,
     /// kept from a title by the Text panel's "Use for new titles"; its
     /// words are empty. None starts titles in the bundled face.
@@ -660,6 +663,25 @@ impl Default for ServerPrefs {
             enabled: false,
             listen: DEFAULT_LISTEN.to_owned(),
             token: String::new(),
+        }
+    }
+}
+
+/// The remote control: a page for the person's own phone.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PhonePrefs {
+    /// Serve it while the window is open.
+    pub enabled: bool,
+    /// The computer does not go to sleep meanwhile.
+    pub awake: bool,
+}
+
+impl Default for PhonePrefs {
+    fn default() -> Self {
+        PhonePrefs {
+            enabled: false,
+            awake: true,
         }
     }
 }
