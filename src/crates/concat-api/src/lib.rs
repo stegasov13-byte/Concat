@@ -144,7 +144,7 @@ impl std::fmt::Display for Refusal {
                 let what = if owner.role == "window" {
                     "a Concat window"
                 } else {
-                    "another Concat process"
+                    "another Tarvelo Studio process"
                 };
                 match owner.pid {
                     Some(pid) => write!(f, "open in {what} (process {pid})"),
@@ -934,7 +934,7 @@ impl Api {
             color_range,
             hdr,
             happy_one: spec.happy_one.unwrap_or(true),
-            copies: Vec::new(),
+            copies: Default::default(),
         };
 
         let project_path = session.path().to_owned();
@@ -4032,7 +4032,7 @@ mod tests {
 
         let refused = err(other.dispatch(Request::ProjectOpen { path: path.clone() }));
         assert!(
-            refused.message.contains("another Concat process"),
+            refused.message.contains("another Tarvelo Studio process"),
             "{}",
             refused.message
         );
