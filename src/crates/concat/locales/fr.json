@@ -831,6 +831,7 @@
   "nav.backTo": "Back to: {0}",
   "nav.home": "Home",
   "nav.open": "Open",
+  "nav.otherLanguages": "Other languages",
   "paneSwitcher.addAPanel": "Ajouter un panneau",
   "paneSwitcher.changeWhatPanelShows": "Changez ce que montre ce panneau, ou glissez-le sur un autre",
   "paneSwitcher.inspector": "Inspecteur",

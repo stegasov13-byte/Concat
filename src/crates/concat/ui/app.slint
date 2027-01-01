@@ -79,6 +79,7 @@ import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
+import { LanguageCard, LanguageRow, Languages } from "dialogs/language.slint";
 import { Update, UpdateCard, UpdateStage } from "dialogs/update.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
@@ -141,6 +142,8 @@ import {
 import { SpeedRamp } from "inspector/speed-ramp.slint";
 
 export {
+    LanguageRow,
+    Languages,
     Update,
     UpdateStage,
     Curves,
@@ -1338,11 +1341,6 @@ export component App inherits Window {
         dismissed => { root.confirm-dismissed(); }
     }
 
-    // Over everything but the tooltips and the menus, the sheets included:
-    // an export that failed behind a dialog is exactly the case a notice is
-    // for. Only its card takes events, so covering the window costs the
-    // window nothing; and it is under the tooltip layer so the card's own
-    // close button can be named over it.
     // A newer version, under its button in the strip.
     if root.on-start && Update.offered && Update.open
         && !(root.sheets-top > 0 && root.sheet-up): TouchArea {
@@ -1353,6 +1351,24 @@ export component App inherits Window {
         }
     }
 
+    // The languages, under their button.
+    if Languages.open && !(root.sheets-top > 0 && root.sheet-up): TouchArea {
+        clicked => { Languages.open = false; }
+        LanguageCard {
+            x: Math.max(8px, Languages.edge - self.width);
+            y: Strip.height + root.safe-area-insets.top + 2px;
+            chosen(at) => {
+                Languages.open = false;
+                root.settings-language-changed(at);
+            }
+        }
+    }
+
+    // Over everything but the tooltips and the menus, the sheets included:
+    // an export that failed behind a dialog is exactly the case a notice is
+    // for. Only its card takes events, so covering the window costs the
+    // window nothing; and it is under the tooltip layer so the card's own
+    // close button can be named over it.
     ToastLayer {
         x: 0;
         y: 0;

@@ -5,6 +5,7 @@ import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Glyph, Icon } from "icons.slint";
 import { HomePill, NavPill, Places, Strip } from "primitives/nav.slint";
+import { LanguagePill } from "dialogs/language.slint";
 import { Update, UpdatePill } from "dialogs/update.slint";
 import { AddPaneButton, PaneKind } from "workspace/pane-switcher.slint";
 
@@ -344,6 +345,11 @@ export component TitleBar inherits Rectangle {
         if root.minimal && !root.covered && Update.offered: VerticalLayout {
             alignment: center;
             UpdatePill { }
+        }
+
+        if !root.covered: VerticalLayout {
+            alignment: center;
+            LanguagePill { }
         }
 
         // The one control that is on both screens, and the theme's sun and

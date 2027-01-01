@@ -831,6 +831,7 @@
   "nav.backTo": "Back to: {0}",
   "nav.home": "Home",
   "nav.open": "Open",
+  "nav.otherLanguages": "Other languages",
   "paneSwitcher.addAPanel": "加入面板",
   "paneSwitcher.changeWhatPanelShows": "更改此面板顯示的內容，或將其拖到另一個面板上",
   "paneSwitcher.inspector": "檢閱器",
