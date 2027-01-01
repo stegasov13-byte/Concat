@@ -47,6 +47,8 @@ pub(super) struct Lists {
     channels: Rc<VecModel<MakeFoundRow>>,
     tops: Rc<VecModel<SharedString>>,
     days: Rc<VecModel<SharedString>>,
+    leasts: Rc<VecModel<SharedString>>,
+    kinds: Rc<VecModel<SharedString>>,
     facts: Rc<VecModel<MakeFactRow>>,
     shots: Rc<VecModel<MakeShotRow>>,
     spans: Rc<VecModel<MakeSpanRow>>,
@@ -680,6 +682,15 @@ impl MakePane {
         );
         let place = spans.iter().position(|days| *days == kept.days);
         data.trends_span = place.unwrap_or(spans.len() - 1) as i32;
+        let leasts = concat_host::trends::LEASTS;
+        data.trends_leasts = put_names(&self.lists.leasts, leasts.map(|least| short(Some(least))));
+        let place = leasts.iter().position(|least| *least == kept.least);
+        data.trends_least = place.unwrap_or(3) as i32;
+        data.trends_kinds = put_names(
+            &self.lists.kinds,
+            [t("trends.allAi"), t("trends.onlyMarked")],
+        );
+        data.trends_marked = i32::from(kept.marked);
         let shown = if kept.top.is_empty() {
             kept.days
         } else {
@@ -735,6 +746,7 @@ impl MakePane {
                     views: short(clip.views).into(),
                     likes: short(clip.likes).into(),
                     comments: short(clip.comments).into(),
+                    ai: clip.ai,
                     shown: if clip.picture.as_os_str().is_empty() {
                         slint::Image::default()
                     } else {

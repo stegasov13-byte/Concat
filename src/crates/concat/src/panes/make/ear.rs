@@ -4,11 +4,15 @@
 //! Speaking instead of typing: a microphone beside every field.
 //!
 //! What is said is written down on this computer, by the engine that also
-//! writes the subtitles, and put at the end of what the field holds. It is
-//! never sent by itself.
+//! writes the subtitles, and put at the end of what the field holds, piece
+//! by piece while the person still speaks. It is never sent by itself.
 
 use super::*;
 use concat_host::record::Microphone;
+use concat_speech::dictate;
+use slint::ComponentHandle;
+use std::sync::atomic::AtomicU32;
+use std::time::{Duration, Instant};
 
 /// The fields there is a microphone at, by the number their button gives.
 const FIELDS: [MakeField; 13] = [
@@ -27,8 +31,8 @@ const FIELDS: [MakeField; 13] = [
     MakeField::ShelfQuery,
 ];
 
-/// An open microphone.
-pub struct Ear(Microphone);
+/// An open microphone, and the file it is written to.
+pub struct Ear(Microphone, PathBuf);
 
 impl std::fmt::Debug for Ear {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -43,9 +47,21 @@ pub(super) enum Hearing {
     Not,
     /// The microphone is being opened for this field.
     Opening(usize),
-    Listening(usize, Ear),
-    /// What was said is being written down.
-    Writing(usize),
+    /// It is open, with the timer that shows how loud it is.
+    Listening(
+        usize,
+        Ear,
+        #[expect(dead_code, reason = "it runs for as long as it is held")] slint::Timer,
+        Words,
+    ),
+    /// The last of what was said is being written down.
+    Writing(usize, Words),
+}
+
+/// What has been written down so far.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Words {
+    any: bool,
 }
 
 impl Hearing {
@@ -54,10 +70,60 @@ impl Hearing {
         match self {
             Hearing::Not => (-1, 0),
             Hearing::Opening(field) => (*field as i32, 1),
-            Hearing::Listening(field, _) => (*field as i32, 2),
-            Hearing::Writing(field) => (*field as i32, 3),
+            Hearing::Listening(field, ..) => (*field as i32, 2),
+            Hearing::Writing(field, _) => (*field as i32, 3),
         }
     }
+}
+
+/// How many bars of loudness are shown, and how often there is a new one.
+const BARS: usize = 130;
+const BAR_EVERY: Duration = Duration::from_millis(60);
+/// Under this nobody speaks; of the loudest sample there can be.
+const HUSH: f32 = 0.012;
+/// So long nothing is heard before it is said so: at first, and after
+/// something was.
+const DEAF_FIRST: Duration = Duration::from_secs(3);
+const DEAF_LATER: Duration = Duration::from_secs(10);
+
+/// A timer that shows how loud the microphone is, straight onto the
+/// window, with no publish around it.
+fn meter() -> slint::Timer {
+    let timer = slint::Timer::default();
+    let bars = std::rc::Rc::new(slint::VecModel::from(vec![0.0f32; BARS]));
+    let begun = Instant::now();
+    let mut loud: Option<Instant> = None;
+    let mut given = false;
+    timer.start(slint::TimerMode::Repeated, BAR_EVERY, move || {
+        crate::host::Shell::with(|shell, app| {
+            // A dialog can run this under a handler that holds the studio.
+            let Ok(studio) = shell.studio.try_borrow() else {
+                return;
+            };
+            let Hearing::Listening(_, ear, ..) = &studio.make.hearing else {
+                return;
+            };
+            let level = ear.0.level();
+            if level.peak > HUSH {
+                loud = Some(Instant::now());
+            }
+            let deaf = match loud {
+                Some(last) => last.elapsed() > DEAF_LATER,
+                None => begun.elapsed() > DEAF_FIRST,
+            };
+            let ears = app.global::<crate::ui::Ears>();
+            if !given {
+                given = true;
+                ears.set_bars(slint::ModelRc::from(bars.clone()));
+            }
+            bars.remove(0);
+            bars.push(concat_host::record::meter_position(level.peak));
+            let seconds = ear.0.seconds() as u64;
+            ears.set_time(format!("{}:{:02}", seconds / 60, seconds % 60).into());
+            ears.set_deaf(deaf || ear.0.failed().is_some());
+        });
+    });
+    timer
 }
 
 /// `held` with `said` after it, a space between them where one belongs.
@@ -87,17 +153,33 @@ impl MakePane {
                     return;
                 }
                 self.hearing = Hearing::Opening(field);
-                let path = std::env::temp_dir()
-                    .join(format!("tarvelo-dictation-{}.wav", std::process::id()));
+                static TAKES: AtomicU32 = AtomicU32::new(0);
+                let path = std::env::temp_dir().join(format!(
+                    "tarvelo-dictation-{}-{}.wav",
+                    std::process::id(),
+                    TAKES.fetch_add(1, Ordering::Relaxed)
+                ));
                 if !start(move || {
-                    let opened = Microphone::open(None)
-                        .and_then(|microphone| microphone.begin(path).map(|()| Ear(microphone)));
+                    let opened = Microphone::open(None).and_then(|microphone| {
+                        microphone
+                            .begin(path.clone())
+                            .map(|()| Ear(microphone, path))
+                    });
                     tell(MakeMsg::Listening(opened));
                 }) {
                     self.hearing = Hearing::Not;
                 }
             }
-            Hearing::Listening(field, ear) => self.write_down(field, ear, studio),
+            Hearing::Listening(field, ear, _, words) => {
+                self.hearing = Hearing::Writing(field, words);
+                let path = ear.1.clone();
+                start(move || {
+                    let _ = ear.0.end();
+                    drop(ear);
+                    // What writes it down waits for this.
+                    let _ = std::fs::write(dictate::ended(&path), b"");
+                });
+            }
             busy => self.hearing = busy,
         }
     }
@@ -107,7 +189,34 @@ impl MakePane {
             return;
         };
         self.hearing = match found {
-            Ok(ear) => Hearing::Listening(field, ear),
+            Ok(ear) => {
+                let path = ear.1.clone();
+                let model = model(studio).unwrap_or_default();
+                let dirs = studio.host.dirs.clone();
+                if start(move || {
+                    let program = std::env::current_exe().ok();
+                    let done = dictate::dictate(
+                        program.as_deref(),
+                        &dirs,
+                        &path,
+                        &model,
+                        &AtomicBool::new(false),
+                        &mut |said| tell(MakeMsg::Said(said)),
+                    );
+                    for file in [
+                        &path,
+                        &dictate::ended(&path),
+                        &path.with_extension("piece.wav"),
+                    ] {
+                        let _ = std::fs::remove_file(file);
+                    }
+                    tell(MakeMsg::Heard(done.map_err(|halt| format!("{halt:?}"))));
+                }) {
+                    Hearing::Listening(field, ear, meter(), Words::default())
+                } else {
+                    Hearing::Not
+                }
+            }
             Err(error) => {
                 studio.notify(&tf("make.noMicrophone", &[&error]), true);
                 Hearing::Not
@@ -115,61 +224,28 @@ impl MakePane {
         };
     }
 
-    fn write_down(&mut self, field: usize, ear: Ear, studio: &mut Studio) {
-        let Some(model) = model(studio) else {
+    /// A piece of what is said goes to the end of the field.
+    pub(super) fn said_aloud(&mut self, piece: &str, studio: &mut Studio) {
+        let (Hearing::Listening(field, _, _, words) | Hearing::Writing(field, words)) =
+            &mut self.hearing
+        else {
             return;
         };
-        let dirs = studio.host.dirs.clone();
-        let transcriber = Arc::clone(&studio.host.transcriber);
-        self.hearing = Hearing::Writing(field);
-        if !start(move || {
-            let heard = ear.0.end().and_then(|take| {
-                drop(ear);
-                // A touch of the button is not a sentence, and the engine
-                // makes words up for silence.
-                if take.seconds < 0.4 {
-                    let _ = std::fs::remove_file(&take.path);
-                    return Ok(String::new());
-                }
-                let request = concat_speech::transcribe::TranscribeRequest {
-                    path: take.path.to_string_lossy().into_owned(),
-                    audio_stream: None,
-                    source_start: 0.0,
-                    window: take.seconds,
-                    model_id: model,
-                    // Whichever is spoken.
-                    language: None,
-                };
-                let found = write_down(&dirs, &transcriber, &request);
-                let _ = std::fs::remove_file(&take.path);
-                found.map(|segments| {
-                    segments
-                        .iter()
-                        .map(|segment| segment.text.trim())
-                        .filter(|text| !text.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-            });
-            tell(MakeMsg::Heard(heard));
-        }) {
-            self.hearing = Hearing::Not;
-        }
+        words.any = true;
+        let field = FIELDS[*field];
+        let text = joined(&self.typed(field), piece);
+        self.edited(field, text, studio);
     }
 
-    pub(super) fn heard(&mut self, found: Result<String, String>, studio: &mut Studio) {
-        let Hearing::Writing(field) = std::mem::take(&mut self.hearing) else {
+    pub(super) fn heard(&mut self, found: Result<(), String>, studio: &mut Studio) {
+        let (Hearing::Listening(_, _, _, words) | Hearing::Writing(_, words)) =
+            std::mem::take(&mut self.hearing)
+        else {
             return;
         };
         match found {
-            Ok(said) if said.trim().is_empty() => {
-                studio.notify(&t("make.nothingHeard"), true);
-            }
-            Ok(said) => {
-                let field = FIELDS[field];
-                let text = joined(&self.typed(field), &said);
-                self.edited(field, text, studio);
-            }
+            Ok(()) if !words.any => studio.notify(&t("make.nothingHeard"), true),
+            Ok(()) => (),
             Err(error) => studio.notify(&tf("make.notHeard", &[&error]), true),
         }
     }
