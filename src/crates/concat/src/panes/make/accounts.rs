@@ -244,7 +244,32 @@ impl MakePane {
                 start(move || {
                     let found = skills.fetch(true);
                     on_ui(move |studio, _, _| match found {
-                        Ok(count) => studio.notify(&tf("make.skillsFetched", &[&count]), false),
+                        Ok(found) if !found.own.is_empty() => studio.notify(
+                            &tf(
+                                "make.skillsOwn",
+                                &[&found.came, &found.own.len(), &found.own.join(", ")],
+                            ),
+                            false,
+                        ),
+                        Ok(found) => {
+                            studio.notify(&tf("make.skillsFetched", &[&found.came]), false);
+                        }
+                        Err(error) => studio.notify(&tf("scene.fileFailed", &[&error]), true),
+                    });
+                });
+            }
+            MakeAct::FetchSkill => {
+                let (Some(skills), Some(name)) = (self.skills.clone(), self.skill_name()) else {
+                    return;
+                };
+                self.skill = None;
+                start(move || {
+                    let found = skills.fetch_over(&name);
+                    on_ui(move |studio, _, _| match found {
+                        Ok(found) if found.came > 0 => {
+                            studio.notify(&tf("make.skillTaken", &[&name]), false);
+                        }
+                        Ok(_) => studio.notify(&tf("make.skillNotThere", &[&name]), true),
                         Err(error) => studio.notify(&tf("scene.fileFailed", &[&error]), true),
                     });
                 });
@@ -259,7 +284,7 @@ impl MakePane {
             }
             MakeAct::SaveSkill => {
                 if let (Some(skills), Some(name)) = (&self.skills, self.skill_name()) {
-                    match skills.write(&name, &self.skill_text) {
+                    match skills.edit(&name, &self.skill_text) {
                         Ok(()) => studio.notify(&tf("make.skillSaved", &[&name]), false),
                         Err(error) => studio.notify(&tf("scene.fileFailed", &[&error]), true),
                     }

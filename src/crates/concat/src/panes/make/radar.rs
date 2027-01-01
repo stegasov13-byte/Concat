@@ -149,7 +149,6 @@ impl MakePane {
                     studio.notify(&error, true);
                 }
             }
-            MakeAct::TrendsStudy => self.study(studio),
             MakeAct::TrendsRepeat => self.repeat(at, studio),
             MakeAct::BreakdownClose => self.radar.taken = None,
             MakeAct::BreakdownSave => {
@@ -165,18 +164,26 @@ impl MakePane {
                 self.radar.open = false;
                 let ask = film_ask(&clip, &taken);
                 let pictures = some_of(&taken);
+                let lines = taken.lines.iter().filter(|line| !line.pause).count();
+                let brief = Brief {
+                    title: tf("breakdown.of", &[&clip.owner]),
+                    note: tf(
+                        "talk.briefNote",
+                        &[&format!("{:.0}", taken.seconds), &taken.shots.len(), &lines],
+                    ),
+                    picture: clip.picture.clone(),
+                };
                 on_ui(move |studio, _, _| {
                     studio.handle(Msg::Start(crate::panes::start::StartMsg::Film(
-                        ask, pictures,
+                        ask,
+                        pictures,
+                        Some(brief),
                     )));
                 });
             }
             MakeAct::TrendsTable => {
                 let kept = &self.radar.kept;
-                let sheets = [
-                    clips_sheet(&trends_title(kept.top_days), &kept.top),
-                    study_sheet(&kept.study),
-                ];
+                let sheets = [clips_sheet(&trends_title(kept.top_days), &kept.top)];
                 save_book(&trends_title(kept.top_days), &sheets, studio);
             }
             MakeAct::ChannelAdd => {
@@ -349,47 +356,6 @@ impl MakePane {
         }
     }
 
-    /// Has Claude say why the clips of the week do well. It is asked at the
-    /// person's own Claude account and costs nothing at Apify.
-    fn study(&mut self, studio: &mut Studio) {
-        if self.radar.reading.is_some() || self.radar.kept.top.is_empty() {
-            return;
-        }
-        let cancel: Arc<AtomicBool> = Arc::default();
-        self.radar.reading = Some((Reading::Study, Arc::clone(&cancel)));
-        let mut clips = self.radar.kept.top.clone();
-        let days = self.radar.kept.top_days;
-        let language = language();
-        if !start(move || {
-            let found =
-                eyes::study(&mut clips, days, &language, &cancel).map(|study| (clips, study));
-            tell(MakeMsg::TrendsStudied(found));
-        }) {
-            self.radar.reading = None;
-            studio.notify(&t("trends.notStudied"), true);
-        }
-    }
-
-    pub(super) fn trends_studied(
-        &mut self,
-        found: Result<(Vec<Clip>, Study), EyesError>,
-        studio: &mut Studio,
-    ) {
-        self.radar.reading = None;
-        match found {
-            Ok((clips, study)) => {
-                self.radar.kept.top = clips;
-                self.radar.kept.study = study;
-                self.radar.save(studio);
-            }
-            Err(error) => {
-                if let Some(said) = eyes_trouble(&error) {
-                    studio.notify(&said, true);
-                }
-            }
-        }
-    }
-
     /// Reads the channels on the list and keeps the strongest clips of each.
     fn gather(&mut self, studio: &mut Studio) {
         let wish = self.radar.kept.wish.clone();
@@ -498,8 +464,8 @@ impl MakePane {
         let trouble = out.found.map(|clips| self.week(clips)).err();
         self.over(reserved, out.cost, studio);
         match trouble {
-            // The clips by themselves are half of it.
-            None => self.study(studio),
+            // What is in them the person sees for themselves.
+            None => {}
             Some(error) => {
                 if error == TrendError::BadKey {
                     self.radar.has_key = false;
@@ -874,7 +840,6 @@ fn clips_sheet(name: &str, clips: &[Clip]) -> Sheet {
         (t("trends.colAnswered"), 14),
         (t("trends.colSeconds"), 12),
         (t("make.colLink"), 44),
-        (t("trends.colWhy"), 70),
     ];
     let rows = clips
         .iter()
@@ -892,7 +857,6 @@ fn clips_sheet(name: &str, clips: &[Clip]) -> Sheet {
                 answered(clip).map_or(Cell::Empty, Cell::Number),
                 Cell::Number(clip.seconds),
                 Cell::Link(clip.link.clone()),
-                Cell::Text(clip.why.clone()),
             ]
         })
         .collect();

@@ -113,18 +113,13 @@ impl MakePane {
                     "link": clip.link,
                     "clip": named(Path::new(&clip.video)),
                     "picture": named(&clip.picture),
-                    "title": match clip.title.trim() {
-                        "" => called(clip),
-                        title => title,
-                    },
+                    "title": called(clip),
                     "owner": clip.owner,
                     "since": show::since(&clip.day),
-                    "kind": clip.kind,
                     "views": show::short(clip.views),
                     "likes": show::short(clip.likes),
                     "comments": show::short(clip.comments),
                     "seconds": clip.seconds,
-                    "why": clip.why,
                     "caption": clip.caption,
                 })
             })
@@ -141,7 +136,6 @@ impl MakePane {
             "price": dollars(kept.find_cost()),
             "spent": dollars(kept.spent()),
             "limit": dollars(kept.limit),
-            "summary": kept.study.summary,
             "items": items,
         })
     }
@@ -197,10 +191,7 @@ impl MakePane {
             .collect();
         json!({
             "link": clip.link,
-            "title": match clip.title.trim() {
-                "" => called(clip),
-                title => title,
-            },
+            "title": called(clip),
             "picture": named(&clip.picture),
             "seconds": taken.seconds,
             "first": taken.first_word(),
@@ -229,6 +220,10 @@ impl MakePane {
                             "state": change.state,
                             "why": change.why.as_str(),
                             "undoes": change.undoes,
+                            "skill": change.skill.as_str(),
+                            "section": change.section.as_str(),
+                            "old": change.old.as_str(),
+                            "new": change.new.as_str(),
                         })
                     })
                     .collect();
@@ -237,6 +232,9 @@ impl MakePane {
                     "mine": said.mine,
                     "trouble": said.trouble,
                     "text": said.text.as_str(),
+                    "time": said.time.as_str(),
+                    "brief": said.brief.as_str(),
+                    "note": said.brief_note.as_str(),
                     "changes": asked,
                 })
             })
@@ -276,6 +274,7 @@ impl MakePane {
             "thinking": self.thinking.is_some(),
             "doing": self.doing(),
             "live": self.live,
+            "skills": self.steps.skills,
             "signedOut": self.signed_out,
             "confirm": match &self.confirm {
                 Some(Confirm::Cards(ids, total)) => {
@@ -337,6 +336,7 @@ impl MakePane {
                     "files": files,
                     "chosen": card.chosen,
                     "cost": self.phone_cost(card),
+                    "taken": card.taken(),
                 })
             })
             .collect()
@@ -421,6 +421,15 @@ impl MakePane {
             .filter(|video| video.starts_with("https://"))
             .find(|video| name_of(Path::new(video)) == name)
             .cloned()
+    }
+
+    /// Whether something would be broken off by closing the program: an
+    /// answer, what is generated, or a clip that is read.
+    pub fn at_work(&self) -> bool {
+        self.thinking.is_some()
+            || !self.away.is_empty()
+            || self.running.is_some()
+            || self.radar.reading.is_some()
     }
 
     // ── what it may press ──
@@ -605,6 +614,7 @@ impl MakePane {
                 let act = match text("how") {
                     "apply" => MakeAct::ChangeApply,
                     "undo" => MakeAct::ChangeUndo,
+                    "anew" => MakeAct::ChangeAnew,
                     _ => MakeAct::ChangeLeave,
                 };
                 let (Some(said), Some(index)) = (number("at"), number("index")) else {
@@ -696,7 +706,7 @@ impl MakePane {
                 // Said of the file the person watched, not of whichever
                 // came in its place since.
                 let file = card.file().filter(|file| name_of(file) == text("file"));
-                let file = file.ok_or("Это видео уже заменено новым.")?.clone();
+                let file = file.ok_or("Это уже заменено новым.")?.clone();
                 if let Some(held) = self.steps.card(card.id) {
                     held.kept = Some(file);
                 }
