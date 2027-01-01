@@ -581,6 +581,11 @@ impl Studio {
                 pane.update(msg, self);
                 self.make = pane;
             }
+            crate::panes::Msg::Phone(msg) => {
+                let mut pane = std::mem::take(&mut self.phone);
+                pane.update(msg, self);
+                self.phone = pane;
+            }
             crate::panes::Msg::Scene(msg) => {
                 let mut pane = std::mem::take(&mut self.scene);
                 pane.update(msg, self);
