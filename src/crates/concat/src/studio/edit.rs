@@ -542,6 +542,12 @@ impl Studio {
         self.step_history(false);
     }
 
+    /// `command` with the transitions it would leave over nothing taken
+    /// away, all but `moved`.
+    pub fn without_strays(&self, command: Command, moved: &[ItemId]) -> Command {
+        doc_view::sweep_strays(&self.document, command, moved)
+    }
+
     /// Undo when `back`, redo otherwise: the step taken, and the selection
     /// that comes back with it.
     fn step_history(&mut self, back: bool) {
