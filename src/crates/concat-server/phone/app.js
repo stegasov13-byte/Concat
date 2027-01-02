@@ -14,7 +14,7 @@ const go = (name, data = {}) => `data-go="${name}" data-with="${esc(JSON.stringi
 const pic = (name) => (name ? `<img class="i" loading="lazy" alt="" src="/file/${esc(name)}">` : '<div class="ph"></div>');
 
 const KEY = 'tarvelo';
-const TABS = [['trends', 'Тренды', 'trend'], ['films', 'Ролики', 'chat'], ['queue', 'Очередь', 'queue'], ['videos', 'Видео', 'film'], ['link', 'Ссылка', 'link']];
+const TABS = [['trends', 'Тренды', 'trend'], ['films', 'Ролики', 'chat'], ['queue', 'Очередь', 'queue'], ['videos', 'Видео', 'film'], ['reels', 'Instagram', 'insta'], ['link', 'Ссылка', 'link']];
 /// `room` is a film or a chat that is looked into, `want` the one that is
 /// still being opened on the Mac.
 const at = { tab: 'films', room: false, want: null, kept: false, study: false, link: null };
@@ -133,7 +133,9 @@ async function act(order, quiet) {
   try {
     const said = await call('/api/do', order);
     if (said.agree) {
-      const yes = order.do === 'publish'
+      const yes = order.do.startsWith('reel')
+        ? await ask('Выложить в Instagram?', said.text, 'Выложить')
+        : order.do === 'publish'
         ? await ask('Выложить в Instagram?', `${said.text}\n\nВернуть будет нельзя, только удалить в Instagram.`, 'Выложить')
         : await ask('Это платно', said.text, 'Согласен');
       return yes ? act({ ...order, agreed: said.agree }, quiet) : false;
@@ -259,7 +261,7 @@ function draw() {
   const moved = place !== at.place;
   at.place = place;
   const low = main.scrollHeight - main.scrollTop - main.clientHeight < 80;
-  const html = { trends: drawTrends, films: drawFilms, queue: drawQueue, videos: drawVideos, link: drawLink }[at.tab]();
+  const html = { trends: drawTrends, films: drawFilms, queue: drawQueue, videos: drawVideos, reels: drawReels, link: drawLink }[at.tab]();
   const typing = document.activeElement?.id === 'link-field';
   const changed = put(main, html);
   if (changed && at.tab === 'link') fillLink(typing);
@@ -274,7 +276,7 @@ function draw() {
   put($('steps-foot'), chat && state.project ? drawStepFoot() : '');
   const toWatch = state.videos.filter((video) => !video.accepted).length;
   const unread = [...state.afar.projects, ...state.afar.talks].filter((held) => held.unread).length;
-  const marks = { films: unread || '', queue: state.queue.need ? '!' : '', videos: toWatch || '' };
+  const marks = { films: unread || '', queue: state.queue.need ? '!' : '', videos: toWatch || '', reels: state.reels.draft ? '!' : '' };
   put($('tabs'), TABS.map(([id, name, mark]) => `<button class="${at.tab === id ? 'on' : ''}" ${go('tab', { id })}>${ic(mark)}${name}${marks[id] ? `<i>${marks[id]}</i>` : ''}</button>`).join(''));
 }
 
@@ -293,7 +295,7 @@ function drawHead() {
   } else if (at.tab === 'trends' && at.study) {
     html = `<div class="h"><button aria-label="Назад" ${go('leave-study')}>${ic('back')}</button><b class="small">Разбор ролика</b>${air}</div>`;
   } else {
-    html = `<div class="h"><b>${{ films: 'Мои ролики', trends: 'Тренды', queue: 'Очередь', videos: 'Готовые видео', link: 'Ссылка' }[at.tab]}</b>${air}</div>`;
+    html = `<div class="h"><b>${{ films: 'Мои ролики', trends: 'Тренды', queue: 'Очередь', videos: 'Готовые видео', reels: 'Мой Instagram', link: 'Ссылка' }[at.tab]}</b>${air}</div>`;
   }
   const held = $('head').querySelector('.chips');
   const left = held ? held.scrollLeft : null;
@@ -546,6 +548,71 @@ function drawVideos() {
     <div class="seg"><button class="${at.kept ? '' : 'on'}" ${go('kept', { on: false })}>Проверить ${fresh.length}</button><button class="${at.kept ? 'on' : ''}" ${go('kept', { on: true })}>Принятые ${kept.length}</button></div>
     ${shown.length ? `<div class="grid">${shown.map((video) => `<button ${go('watch-video', { id: video.id })}><video class="i" muted playsinline preload="metadata" src="/file/${esc(video.file)}#t=0.5"></video><div class="t" style="margin-top:7px">${esc(video.name)}</div><div class="s ${video.accepted ? 'g' : 'l'}">${video.seconds ? `${video.seconds} с, ` : ''}${video.accepted ? 'принято' : 'новое'}</div></button>`).join('')}</div>` : `<div class="k m">${at.kept ? 'Принятых видео ещё нет.' : 'Новых видео нет.'}</div>`}
     <div class="m s">Ролик «${esc(state.project)}»</div>`;
+}
+
+// ── the person's own clips ──
+
+const copyRow = (trial, draft) => `<div class="k trend"><div class="pic">${pic(trial.picture)}</div><div class="body">
+    <div class="t clamp">${draft ? '' : `${esc(trial.film)} · `}Копия ${trial.place}</div>
+    <div class="s ${['l', 'l', 'g', 'w', 'w'][trial.state]}">${esc(trial.said)}</div>${trial.note ? `<div class="m s">${esc(trial.note)}</div>` : ''}
+    <div class="s clamp" style="-webkit-line-clamp:3">${trial.writing ? '<span class="m">Claude пишет другое описание…</span>' : esc(trial.caption) || '<span class="w">Без описания</span>'}</div>
+    <div class="row tight">${trial.file ? `<button class="b low" ${go('watch-file', { file: trial.file, name: `Копия ${trial.place}` })}>Смотреть</button>` : ''}${trial.link ? `<a class="b low" target="_blank" rel="noreferrer" href="${esc(trial.link)}">Открыть</a>` : ''}${trial.state > 2 ? `<button class="b r low" ${go('do', { do: 'reel-again', id: trial.id })}>Ещё раз</button>` : ''}${trial.state === 1 || trial.state === 2 ? '' : `<button class="b low" ${go('reel-more', { id: trial.id, draft })}>Ещё</button>`}</div></div></div>`;
+
+function drawReels() {
+  const reels = state.reels;
+  const { preparing, draft, queue } = reels;
+  let html = '';
+  if (preparing) {
+    const share = preparing.share;
+    html += `<div class="k"><div class="t clamp">${esc(preparing.name)}</div><div class="row"><div class="grow">${esc(preparing.stopping ? 'Останавливаю' : preparing.what)}</div></div>
+      <div class="pb ${share ? 'real' : ''}"><i${share ? ` style="width:${share}%"` : ''}></i></div>
+      <div class="m s">${preparing.straight ? 'Копии выйдут сами, как только будут готовы.' : 'Когда копии будут готовы, вы посмотрите их здесь и нажмёте «Выложить».'}</div>
+      <button class="b low wide" ${preparing.stopping ? 'disabled' : ''} ${go('do', { do: 'reel-stop' })}>Остановить</button></div>`;
+  }
+  if (draft) {
+    html += `<div class="t">Копии готовы: ${esc(draft.film)}</div>${draft.rows.map((trial) => copyRow(trial, true)).join('')}
+      <button class="row" style="text-align:left" ${go('reel-when')}><span class="grow">${esc(draft.when)}</span><span class="l">Изменить</span></button>
+      <button class="b r wide" ${go('do', { do: 'reel-agree' })}>Выложить</button><button class="b low wide" ${go('reel-drop')}>Не нужны, удалить копии</button>`;
+  }
+  const waits = queue.some((trial) => trial.state === 0) || reels.wishes.length > 0;
+  if (reels.wishes.length) {
+    html += `<div class="t">В плане, ещё не сделаны</div>${reels.wishes.map((item) => `<div class="k trend"><div class="pic">${pic(item.picture)}</div><div class="body"><div class="t clamp">${esc(item.title)}</div><div class="s l">${esc(item.what)}</div>
+      <div class="row"><button class="b low" ${go('do', { do: 'reel-unwish', at: item.at, id: item.id })}>Убрать из плана</button></div></div></div>`).join('')}`;
+  }
+  if (queue.length || waits) {
+    const out = queue.filter((trial) => trial.state === 2).length;
+    html += `<div class="row"><div class="t grow">${queue.length ? `Вышло ${out} из ${queue.length}` : 'План'}<div class="m s">За сутки: ${reels.lately} из ${reels.most}</div></div>${waits ? `<button class="b low fit ${reels.stopped ? 'r' : ''}" ${go('do', { do: 'reel-halt' })}>${reels.stopped ? 'Продолжить' : 'Остановить остальные'}</button>` : ''}</div>${queue.map((trial) => copyRow(trial, false)).join('')}`;
+  }
+  html += `<div class="row"><div class="m s grow">${esc(reels.account || (reels.none ? 'Instagram не подключён' : 'Аккаунт ещё не прочитан'))}${reels.items.length ? `<br>Ваших роликов: ${reels.items.length}` : ''}</div>
+    <button class="b low fit" ${reels.reading ? 'disabled' : ''} ${go('do', { do: 'reels-read' })}>${reels.reading ? 'Читаю…' : 'Обновить'}</button></div>`;
+  if (reels.none) html += '<div class="k">Подключить Instagram можно только на Mac: «Мой Instagram», «Подключить».</div>';
+  else if (!reels.items.length && !reels.reading) html += '<div class="k m">Нажмите «Обновить», и здесь появятся ваши ролики.</div>';
+  const closed = Boolean(preparing || draft);
+  html += reels.items.map((item) => `<div class="k trend"><div class="pic">${pic(item.picture)}</div><div class="body"><div class="t clamp">${esc(item.title)}</div>
+    <div class="s l">${esc(item.since)}</div><div class="m s">${esc(item.views)} просмотров, ${esc(item.likes)} лайков</div>
+    <div class="row tight"><button class="b r low" ${closed ? 'disabled' : ''} ${go('copies', { id: item.id })}>Сделать копии</button><button class="b low" ${go('copies', { id: item.id, plan: true })}>В план</button></div></div></div>`).join('');
+  return html;
+}
+
+/// How many versions, how often, and whether they are looked at before.
+const wish = { id: '', count: 0, gap: 0, straight: false, start: 0 };
+
+/// A moment as the phone's own date field wants it, and back.
+const asField = (at) => { const day = new Date(at * 1000); return new Date(day - day.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const asTime = (text) => Math.floor(new Date(text).getTime() / 1000) || 0;
+const nextHour = () => (Math.floor(Date.now() / 3600000) + 1) * 3600;
+const startField = (at) => `<input id="start" type="datetime-local" aria-label="Когда начать" min="${asField(Date.now() / 1000)}" value="${asField(at)}">`;
+function copiesSheet() {
+  const reels = state.reels;
+  const item = reels.items.find((held) => held.id === wish.id);
+  if (!item) { shut(); return; }
+  const seg = (title, names, what, style = '') => `<div><div class="m s" style="margin-bottom:6px">${title}</div><div class="${style || 'seg'}">${names.map((name, value) => `<button class="${value === wish[what] ? 'on' : ''}" ${go('copies-set', { what, value })}>${esc(name)}</button>`).join('')}</div></div>`;
+  sheet(`${titled('Пробные рилсы')}<div class="m clamp">${esc(item.title)}</div>
+    ${seg('Сколько копий', reels.counts, 'count')}${seg('Пауза между ними', reels.gaps, 'gap', 'choices')}
+    <div><div class="m s" style="margin-bottom:6px">Когда начать</div><div class="seg"><button class="${wish.start ? '' : 'on'}" ${go('copies-set', { what: 'start', value: 0 })}>Сразу</button><button class="${wish.start ? 'on' : ''}" ${go('copies-set', { what: 'start', value: 1 })}>В своё время</button></div>${wish.start ? startField(wish.start) : ''}</div>
+    <button class="row" style="text-align:left" role="switch" aria-checked="${!wish.straight}" ${go('copies-set', { what: 'straight', value: !wish.straight })}><span class="grow">Сначала показать мне<span class="m s" style="display:block">${wish.straight ? 'Копии выйдут сами, без просмотра.' : 'Посмотрите копии и описания, потом нажмёте «Выложить».'}</span></span><span class="switch ${wish.straight ? '' : 'on'}"></span></button>
+    <button class="b r wide" ${go('copies-go')}>${wish.straight ? (wish.start ? 'Запланировать' : 'Сделать и выложить') : 'Сделать копии'}</button>
+    <div class="m s">За сутки выходит не больше ${reels.most}, лишние сами перейдут на следующий день. Сначала их видят только те, кто на вас не подписан. Mac должен быть включён, программа открыта.</div>`);
 }
 
 // ── a link ──
@@ -1001,6 +1068,44 @@ const AFAR = {
   'save-caption': async () => { if (await act({ do: 'caption', text: $('caption').value })) shut(); },
 };
 
+const REELS = {
+  copies: ({ id, plan }) => { Object.assign(wish, { id, count: Math.max(0, state.reels.counts.indexOf(state.reels.count)), gap: state.reels.gap ?? 4, straight: Boolean(plan), start: plan ? nextHour() : 0 }); copiesSheet(); },
+  'copies-set': ({ what, value }) => {
+    if ($('start')) wish.start = asTime($('start').value);
+    wish[what] = what === 'start' && value ? wish.start || nextHour() : value;
+    copiesSheet();
+  },
+  'copies-go': async () => {
+    if ($('start')) wish.start = asTime($('start').value);
+    const order = { do: 'reel-copies', ...wish };
+    if ($('start') && !wish.start) { toast('Выберите день и время.'); return; }
+    shut();
+    if (await act(order)) { $('main').scrollTop = 0; toast(wish.start && wish.straight ? 'Запланировано. Mac сделает копии заранее.' : 'Mac делает копии. Страницу можно закрыть.'); }
+  },
+  'reel-more': ({ id, draft }) => sheet(`${titled('Копия')}<button class="b wide" ${go('reel-words', { id })}>Изменить описание</button>
+    ${draft ? `<button class="b wide" ${go('reel-do', { do: 'reel-anew', id })}>Другое описание от Claude</button>` : ''}
+    <button class="b wide w" ${go('reel-do', { do: 'reel-remove', id })}>Убрать эту копию</button>`),
+  'reel-when': () => {
+    const at = state.reels.draft?.start || nextHour();
+    sheet(`${titled('Когда начать')}${startField(at)}<button class="b r wide" ${go('reel-start')}>Начать в это время</button><button class="b wide" ${go('reel-do', { do: 'reel-start', start: 0 })}>Сразу</button>`);
+  },
+  'reel-start': async () => {
+    const start = asTime($('start').value);
+    if (!start) { toast('Выберите день и время.'); return; }
+    if (await act({ do: 'reel-start', start })) shut();
+  },
+  'reel-do': async (order) => { shut(); act(order); },
+  'reel-words': ({ id }) => {
+    const trial = [...(state.reels.draft?.rows || []), ...state.reels.queue].find((held) => held.id === id);
+    if (!trial) { shut(); return; }
+    sheet(`<b>Описание</b><textarea id="reel-text" style="min-height:34dvh" aria-label="Описание">${esc(trial.caption)}</textarea>
+      <button class="row m s" ${go('voice')} data-into="reel-text">${ic('mic')}Можно сказать голосом</button>
+      <div class="row"><button class="b" ${go('close')}>Отмена</button><button class="b r" ${go('reel-save', { id })}>Сохранить</button></div>`);
+  },
+  'reel-save': async ({ id }) => { if (await act({ do: 'reel-caption', id, text: $('reel-text').value })) shut(); },
+  'reel-drop': async () => { if (await ask('Удалить копии?', 'Они ещё не выложены. Ролик в Instagram останется.', 'Удалить')) act({ do: 'reel-drop' }); },
+};
+
 const GO = {
   again: () => (state ? poll() : enter()),
   close: shut,
@@ -1064,6 +1169,7 @@ const GO = {
   remove: async ({ id, name }) => { if (await ask('Убрать из очереди?', `«${name}» не будет генерироваться. Готовые файлы останутся.`, 'Убрать')) act({ do: 'remove', id }); },
   voice: (_, button) => voice(button.dataset.into),
   ...AFAR,
+  ...REELS,
 };
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-go]');
