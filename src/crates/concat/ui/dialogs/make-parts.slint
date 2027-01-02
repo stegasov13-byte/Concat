@@ -115,6 +115,10 @@ export enum MakeAct {
     trends-stop,
     trends-show,
     trends-repeat,
+    trends-like,
+    trends-hide,
+    trends-more,
+    trends-advise,
     trends-table,
     watch-close,
     watch-toggle,
@@ -132,6 +136,41 @@ export enum MakeAct {
     channel-study,
     keep-trends-key,
     change-trends-key,
+    mine-show,
+    mine-accounts,
+    mine-account,
+    mine-connect,
+    mine-study,
+    mine-copies,
+    trial-show,
+    trial-file,
+    trial-films,
+    trial-film,
+    trial-stop,
+    trial-other,
+    trial-keep,
+    trial-drop,
+    trial-queue,
+    trial-back,
+    trial-account,
+    trial-agree,
+    trial-halt,
+    /// When the draft goes out: at a time or at once, half an hour earlier
+    /// or later, and a day later.
+    trial-plan,
+    trial-sooner,
+    trial-after,
+    trial-next-day,
+    trial-watch,
+    trial-cover,
+    trial-anew,
+    trial-type,
+    trial-earlier,
+    trial-later,
+    trial-edit,
+    trial-remove,
+    trial-again,
+    trial-page,
 }
 
 /// What is typed into.
@@ -159,6 +198,7 @@ export enum MakeField {
     channel,
     trends-key,
     trends-limit,
+    trial-caption,
 }
 
 /// What is chosen from a list.
@@ -190,6 +230,11 @@ export enum MakePick {
     trends-days,
     trends-least,
     trends-marked,
+    trends-shown,
+    mine-tab,
+    trial-count,
+    trial-gap,
+    trial-graduates,
 }
 
 /// One thing said in the chat of the step looked at.
@@ -311,6 +356,17 @@ export struct MakeReelRow {
     day: string,
     caption: string,
     numbers: string,
+    /// How long ago it came out, and its cover.
+    when: string,
+    shown: image,
+}
+
+/// One of the best of the person's clips, and where it is among them all.
+export struct MakeMineRow {
+    at: int,
+    shown: image,
+    title: string,
+    note: string,
 }
 
 /// A clip that does well.
@@ -330,6 +386,34 @@ export struct MakeTrendRow {
     comments: string,
     /// Instagram says it was made with AI.
     ai: bool,
+    /// The person likes it, 1, or hid it, -1.
+    taste: int,
+}
+
+/// How far a trial reel is.
+export enum MakeTrialState { waiting, sending, out, failed, unsure }
+
+/// A version of a clip that goes out as a trial reel.
+export struct MakeTrialRow {
+    title: string,
+    caption: string,
+    shown: image,
+    /// The moment of its cover, 0:12.
+    cover: string,
+    state: MakeTrialState,
+    /// When it goes out or what became of it, and a word on that.
+    said: string,
+    note: string,
+    /// Another description is being written; the words are open.
+    writing: bool,
+    editing: bool,
+    /// What was changed in it.
+    tempo: string,
+    picture: string,
+    contrast: string,
+    colour: string,
+    loudness: string,
+    cut: string,
 }
 
 /// A number of a clip that was taken apart, and what it counts.
@@ -533,6 +617,54 @@ export struct MakeData {
     places: [string],
     skill-place: int,
 
+    /// The launch screen shows the person's own Instagram, and which of its
+    /// tabs: the overview, their clips, the trial reels.
+    mine: bool,
+    mine-tab: int,
+    /// There is no account; one is being connected.
+    mine-none: bool,
+    mine-connecting: bool,
+    mine-doing: string,
+    mine-choosing: bool,
+    mine-accounts: [string],
+    /// The month in four numbers, with a word on each.
+    mine-numbers: [string],
+    mine-notes: [string],
+    mine-best: [MakeMineRow],
+    /// What Claude says of it.
+    mine-studying: bool,
+    mine-summary: string,
+    mine-works: string,
+    mine-ideas: string,
+    /// How far the trial reels are, in a line.
+    trial-news: string,
+    /// The trial reels: where a clip is put in (0), what was made of it (1),
+    /// or what goes out (2).
+    trial-page: int,
+    trial-counts: [string],
+    trial-count: int,
+    trial-gaps: [string],
+    trial-gap: int,
+    /// Instagram shows them to the followers by itself (1).
+    trial-graduates: int,
+    /// The clip, or how many are out; what is being done with it.
+    trial-film: string,
+    trial-doing: string,
+    trial-choosing: bool,
+    trial-films: [string],
+    trials: [MakeTrialRow],
+    trial-asked: bool,
+    trial-stopped: bool,
+    trial-account: string,
+    trial-checking: bool,
+    trial-waiting: int,
+    trial-share: float,
+    /// When the last of them goes out.
+    trial-until: string,
+    /// When the first is planned; empty for at once.
+    trial-start: string,
+    trial-limit: string,
+
     trends-open: bool,
     has-trends-key: bool,
     trends-key: string,
@@ -546,10 +678,18 @@ export struct MakeData {
     find-price: string,
     trends-found: string,
     trends: [MakeTrendRow],
+    /// Which of them are shown, out of eight choices, how many there are of
+    /// each, and how many more could be shown. Claude was asked for advice.
+    trends-shown: int,
+    trends-counts: [string],
+    trends-more: int,
+    trends-advised: bool,
 
     /// One of the trends is watched, and which.
     watch-open: bool,
     watch-row: int,
+    /// It is one of the trial reels instead.
+    watch-mine: bool,
 
     /// How many trends are wanted: which of the choices, and in figures.
     trends-tops: [string],

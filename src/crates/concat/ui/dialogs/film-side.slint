@@ -206,7 +206,13 @@ export component FilmSide inherits VerticalLayout {
             }
             Way {
                 rail: root.rail;
-                glyph: Glyph.chart;
+                glyph: Glyph.instagram;
+                label: I18n.t("mine.title");
+                clicked => { root.leave(4); }
+            }
+            Way {
+                rail: root.rail;
+                glyph: Glyph.search;
                 label: I18n.t("trends.account");
                 clicked => { root.leave(1); }
             }

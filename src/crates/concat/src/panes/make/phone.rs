@@ -13,7 +13,7 @@ use super::cards::{Progress, progress};
 use super::radar::{Reading, called, dollars};
 use super::*;
 use concat_host::breakdown::Stage;
-use concat_host::trends::{Clip, SPANS, TOPS};
+use concat_host::trends::{Clip, SPANS, TOPS, at_most};
 use serde_json::{Value, json};
 
 /// How much of a step's chat the phone is given.
@@ -95,6 +95,8 @@ impl MakePane {
                 "queue": self.phone_queue(&jobs),
                 "videos": self.phone_videos(),
                 "afar": self.afar_state(studio),
+                "link": self.link.state(),
+                "reels": self.phone_reels(),
                 "notice": {
                     "token": studio.toast.token,
                     "text": studio.toast.message,
@@ -107,9 +109,12 @@ impl MakePane {
     fn phone_trends(&self) -> Value {
         let kept = &self.radar.kept;
         let place = |found: Option<usize>, last: usize| found.unwrap_or(last);
+        // All of them would be much for a phone to ask for every second.
         let items: Vec<Value> = kept
             .top
             .iter()
+            .filter(|clip| kept.taste(clip) != Some(false))
+            .take(60)
             .map(|clip| {
                 json!({
                     "link": clip.link,
@@ -131,7 +136,7 @@ impl MakePane {
             "title": radar::trends_title(if kept.top.is_empty() { kept.days } else { kept.top_days }),
             "found": kept.found,
             "reading": self.phone_reading(),
-            "tops": TOPS,
+            "tops": TOPS.map(|top| at_most(top, kept.marked)),
             "top": place(TOPS.iter().position(|top| *top == kept.wanted), TOPS.len() - 1),
             "spans": [t("trends.today"), t("trends.days"), t("trends.week")],
             "span": place(SPANS.iter().position(|days| *days == kept.days), SPANS.len() - 1),
@@ -148,7 +153,7 @@ impl MakePane {
             None => String::new(),
             Some((_, cancel)) if cancel.load(Ordering::Relaxed) => t("trends.stopping"),
             Some((Reading::Week, _)) => t("trends.finding"),
-            Some((Reading::Study, _)) => t("trends.studying"),
+            Some((Reading::Study | Reading::Advice, _)) => t("trends.studying"),
             Some((Reading::Channel(name), _)) => tf("trends.reading", &[name]),
             Some((Reading::Clip(stage), _)) => match stage {
                 Stage::Fetching => t("trends.fetching"),
@@ -414,6 +419,8 @@ impl MakePane {
             .chain(self.radar.kept.top.iter().map(|clip| &clip.picture))
             .chain(self.steps.cards.iter().flat_map(|card| &card.files))
             .chain(jobs.iter().filter_map(|job| job.order.images.first()))
+            .chain(self.link.files())
+            .chain(self.reel_files())
             .find(|path| name_of(path) == name)
             .cloned()
             .or_else(|| self.afar_file(name, studio))
@@ -435,6 +442,8 @@ impl MakePane {
             || !self.away.is_empty()
             || self.running.is_some()
             || self.radar.reading.is_some()
+            || self.link.at_work()
+            || self.trying.preparing.is_some()
     }
 
     // ── what it may press ──
@@ -484,10 +493,10 @@ impl MakePane {
                 }
                 let link = text("link");
                 let at = |clip: &Clip| !link.is_empty() && clip.link == link;
-                match self.radar.kept.top.iter().position(at) {
-                    Some(at) => {
+                match self.radar.kept.top.iter().find(|clip| at(clip)).cloned() {
+                    Some(clip) => {
                         self.radar.taken = None;
-                        self.press_radar(MakeAct::TrendsRepeat, at, studio);
+                        self.repeat(clip, studio);
                         fine()
                     }
                     None => Err("Этого ролика уже нет в ленте.".to_owned()),
@@ -507,6 +516,14 @@ impl MakePane {
                 self.press_radar(MakeAct::BreakdownFilm, 0, studio);
                 fine()
             }
+
+            // ── a link ──
+            "link-look" | "link-video" | "link-text" | "link-stop" => {
+                self.phone_link(order, studio)
+            }
+
+            // ── the person's own clips ──
+            what if what.starts_with("reel") => self.phone_reel(order, studio),
 
             // ── the queue ──
             "run" => {
@@ -769,6 +786,10 @@ mod tests {
         assert_eq!(named(Path::new("")), Value::Null);
     }
 
+    fn project_of(pane: &MakePane) -> PathBuf {
+        pane.project.clone().expect("a project")
+    }
+
     #[test]
     fn only_what_the_person_can_help_with_calls_for_them() {
         assert!(needs_person(&SiteError::SignedOut));
@@ -795,6 +816,22 @@ mod tests {
         let refused = |done: Done| done.expect_err("refused");
         let order = json!({ "do": "ask", "text": "x" });
         refused(pane.phone_act(&order, &mut studio));
+
+        // A link is looked at only when it is one, and nothing is fetched
+        // without one.
+        for (order, why) in [
+            (
+                json!({ "do": "link-look", "link": "https://example.com/a" }),
+                "не подходит",
+            ),
+            (json!({ "do": "link-video" }), "вставьте ссылку"),
+            (json!({ "do": "link-text" }), "вставьте ссылку"),
+        ] {
+            let said = refused(pane.phone_act(&order, &mut studio));
+            assert!(said.contains(why), "{said}");
+        }
+        assert_eq!(pane.phone_state(&studio)["link"]["doing"], Value::Null);
+        assert!(!pane.at_work());
 
         pane.project = Some(project);
         pane.view = Step::Video as usize;
@@ -878,6 +915,69 @@ mod tests {
         assert_ne!(asked["agree"], agreed.as_str());
         assert!(pane.out.busy == 0 && pane.out.clip.is_none());
         assert!(pane.steps.published.is_empty());
+
+        // Versions of an own clip: nothing is made or sent unasked.
+        let order = json!({ "do": "reel-copies", "id": "r1", "count": 2, "gap": 0 });
+        refused(pane.phone_act(&order, &mut studio));
+        pane.out.profile = Some(Profile {
+            id: "1".into(),
+            name: "me".into(),
+            reels: vec![instagram::Reel {
+                id: "r1".into(),
+                caption: "A quarrel".into(),
+                ..instagram::Reel::default()
+            }],
+        });
+        let state = pane.phone_state(&studio);
+        assert_eq!(state["reels"]["items"][0]["title"], "A quarrel");
+        assert_eq!(state["reels"]["gaps"][0], "5 мин");
+        let order =
+            json!({ "do": "reel-copies", "id": "r1", "count": 2, "gap": 0, "straight": true });
+        // Not before the account is known.
+        refused(pane.phone_act(&order, &mut studio));
+        pane.trying.kept.account = "1".into();
+        pane.trying.kept.account_name = "me".into();
+        // In the phone's language, as the program does it.
+        let asked = crate::i18n::in_language("ru", || pane.phone_act(&order, &mut studio));
+        let asked = asked.expect("an answer");
+        let said = asked["text"].as_str().expect("words");
+        assert!(said.contains("3 копии") && said.contains("5 мин"), "{said}");
+        assert!(pane.trying.preparing.is_none());
+        let ready = trial::ready(&project_of(&pane), &["One", "Two"]);
+        pane.trials_prepared(Ok((ready, None)), &mut studio);
+        let state = pane.phone_state(&studio);
+        let second = state["reels"]["draft"]["rows"][1]["id"].as_u64();
+        assert!(!state.to_string().contains("/private"));
+        refused(pane.phone_act(
+            &json!({ "do": "reel-copies", "id": "r1", "count": 0, "gap": 0 }),
+            &mut studio,
+        ));
+        refused(pane.phone_act(&json!({ "do": "reel-start", "start": 5 }), &mut studio));
+        let later = concat_host::steps::now() + 7200;
+        let order = json!({ "do": "reel-start", "start": later });
+        pane.phone_act(&order, &mut studio).expect("planned");
+        let asked = pane
+            .phone_act(&json!({ "do": "reel-agree" }), &mut studio)
+            .expect("an answer");
+        let said = asked["text"].as_str().expect("words");
+        assert!(said.contains("Начало"), "{said}");
+        let agree = json!({ "do": "reel-agree" });
+        let asked = pane.phone_act(&agree, &mut studio).expect("an answer");
+        let seen = asked["agree"].as_str().expect("asked").to_owned();
+        let order = json!({ "do": "reel-caption", "id": second, "text": "Other" });
+        pane.phone_act(&order, &mut studio).expect("kept");
+        // The yes was to other words.
+        let order = json!({ "do": "reel-agree", "agreed": seen });
+        let asked = pane.phone_act(&order, &mut studio).expect("an answer");
+        assert_ne!(asked["agree"], seen.as_str());
+        assert!(pane.trying.kept.queue.is_empty());
+        let order = json!({ "do": "reel-remove", "id": second });
+        pane.phone_act(&order, &mut studio).expect("removed");
+        pane.phone_act(&json!({ "do": "reel-drop" }), &mut studio)
+            .expect("dropped");
+        assert!(pane.trying.kept.draft.is_none());
+        refused(pane.phone_act(&agree, &mut studio));
+        refused(pane.phone_act(&json!({ "do": "reel-other" }), &mut studio));
 
         // What is about to be sent is told before, with its price.
         let launch = pane

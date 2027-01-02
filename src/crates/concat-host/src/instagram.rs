@@ -47,6 +47,10 @@ pub struct Reel {
     pub link: String,
     /// The clip itself, for a while.
     pub file: String,
+    /// Its cover, for a while, and where it was put here.
+    pub cover: String,
+    /// Empty when it did not come.
+    pub picture: PathBuf,
 }
 
 /// An account and its clips, the newest first.
@@ -78,29 +82,46 @@ fn read<T: serde::de::DeserializeOwned>(answer: Value) -> Result<T, EyesError> {
     serde_json::from_value(answer).map_err(|error| EyesError::Answer(error.to_string()))
 }
 
-/// The account and what it published in the last `days`.
-pub fn profile(days: u32, cancel: &AtomicBool) -> Result<Profile, EyesError> {
+/// The account and what it published in the last `days`. `wanted` is what
+/// the connector calls the account; empty for the first it has. The covers go
+/// into `covers`.
+pub fn profile(
+    days: u32,
+    wanted: &str,
+    covers: &Path,
+    cancel: &AtomicBool,
+) -> Result<Profile, EyesError> {
+    let (which, only) = if wanted.is_empty() {
+        ("the first account".to_owned(), String::new())
+    } else {
+        let id = json!(wanted);
+        (
+            format!("the account with the id {id}"),
+            format!(", accounts [{id}]"),
+        )
+    };
     let text = || json!({ "type": "string" });
     let number = || json!({ "type": "number" });
     let count = || json!({ "type": "integer" });
     let perhaps = || json!({ "type": ["integer", "null"] });
     let task = format!(
-        "Read the person's Instagram with the connector. First get_connectors: the account of the \
+        "Read the person's Instagram with the connector. First get_connectors: {which} of the \
          connector \"instagram\"; `id` and `name` are its. Then get_data once, connector \
-         \"instagram\", date_preset \"last_{days}dT\", fields [\"media_id\", \"timestamp\", \
+         \"instagram\"{only}, date_preset \"last_{days}dT\", fields [\"media_id\", \"timestamp\", \
          \"media_type\", \"media_caption\", \"media_views\", \"media_like_count\", \
          \"media_comments_count\", \"media_shares\", \"media_saved\", \
          \"media_reel_avg_watch_time\", \"media_reel_skip_rate\", \"media_permalink\", \
-         \"media_url\"]. If it answers \"pending\", call it again the same way. If it refuses because \
+         \"media_thumbnail_url\", \"media_url\"]. If it answers \"pending\", call it again the same way. If it refuses because \
          the plan includes fewer days, call it again for as many days as it names, such as \
          \"last_30dT\". Return every row of a \
          video or reel, the newest first: `day` is the date of timestamp, `watched` is \
          media_reel_avg_watch_time divided by 1000, `skipped` is media_reel_skip_rate as a \
-         percentage from 0 to 100, `file` is media_url copied exactly. Copy numbers exactly; a \
+         percentage from 0 to 100, `file` is media_url and `cover` media_thumbnail_url, both \
+         copied exactly. Copy numbers exactly; a \
          number that is not there is 0, or null for likes and comments. Without an account return \
          empty texts and no reels."
     );
-    read(connected(
+    let mut found: Profile = read(connected(
         &task,
         &["get_connectors", "get_fields", "get_data"],
         &object(json!({
@@ -119,10 +140,85 @@ pub fn profile(days: u32, cancel: &AtomicBool) -> Result<Profile, EyesError> {
                 "watched": number(),
                 "link": text(),
                 "file": text(),
+                "cover": text(),
             })) },
         })),
         cancel,
-    )?)
+    )?)?;
+    // Four at a time, or a hundred covers take their while.
+    for some in found.reels.chunks_mut(4) {
+        std::thread::scope(|scope| {
+            for reel in some {
+                scope.spawn(|| {
+                    reel.picture = crate::trends::cover(&reel.link, &reel.cover, covers, cancel);
+                });
+            }
+        });
+    }
+    Ok(found)
+}
+
+/// What the clips of some days came to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sums {
+    /// How many clips there were.
+    pub clips: usize,
+    /// How often they were seen.
+    pub views: u64,
+    /// How often they were sent on.
+    pub shares: u64,
+    /// How long one was watched on average, in seconds, and how many of a
+    /// hundred left within three seconds: one that was seen more counts more.
+    pub watched: f64,
+    /// See above.
+    pub skipped: f64,
+}
+
+/// Adds up those of `reels` that were published from `from` days ago on, and
+/// before `until` days ago.
+pub fn sums(reels: &[Reel], from: i64, until: i64) -> Sums {
+    let mut sums = Sums::default();
+    let (mut watched, mut skipped) = ((0.0, 0.0), (0.0, 0.0));
+    for reel in reels {
+        let Some(ago) = crate::trends::days_since(&reel.day) else {
+            continue;
+        };
+        if ago >= from || ago < until {
+            continue;
+        }
+        sums.clips += 1;
+        sums.views += reel.views;
+        sums.shares += reel.shares;
+        let weight = reel.views as f64;
+        // What Instagram did not say is nought, and says nothing.
+        if reel.watched > 0.0 {
+            watched = (watched.0 + reel.watched * weight, watched.1 + weight);
+        }
+        if reel.skipped > 0.0 {
+            skipped = (skipped.0 + reel.skipped * weight, skipped.1 + weight);
+        }
+    }
+    let mean = |(sum, weight): (f64, f64)| if weight > 0.0 { sum / weight } else { 0.0 };
+    sums.watched = mean(watched);
+    sums.skipped = mean(skipped);
+    sums
+}
+
+/// The address at which the person lets the connector into an account of
+/// Instagram. They sign in there; the program sees none of it.
+pub fn connect_address(cancel: &AtomicBool) -> Result<String, EyesError> {
+    let found: Link = read(connected(
+        "Call get_connector_connect_info for the connector \"instagram\" once. Return in `link` its \
+         connect_url, copied exactly.",
+        &["get_connectors", "get_connector_connect_info"],
+        &object(json!({ "link": { "type": "string" } })),
+        cancel,
+    )?)?;
+    if ours(&found.link) {
+        Ok(found.link)
+    } else {
+        Err(EyesError::Answer("no address of windsor.ai".to_owned()))
+    }
 }
 
 /// Whether `link` is one the connector's own service hands out: a clip is
@@ -131,6 +227,93 @@ fn ours(link: &str) -> bool {
     link.strip_prefix("https://")
         .and_then(|rest| rest.split(['/', '?', '#']).next())
         .is_some_and(|host| host == "windsor.ai" || host.ends_with(".windsor.ai"))
+}
+
+/// Who a clip is shown to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Everybody.
+    All,
+    /// Those first who do not follow the account; the person decides in
+    /// Instagram whether the others see it.
+    Trial,
+    /// The same, and Instagram shows it to all when it does well.
+    TrialThenAll,
+}
+
+impl Shown {
+    /// What the connector is told of it, in the middle of its list.
+    fn told(self) -> &'static str {
+        match self {
+            Shown::All => "",
+            Shown::Trial => "trial_params {\"graduation_strategy\": \"MANUAL\"}, ",
+            Shown::TrialThenAll => "trial_params {\"graduation_strategy\": \"SS_PERFORMANCE\"}, ",
+        }
+    }
+}
+
+/// Why a clip is not known to be out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unsent {
+    /// It never got as far as being published.
+    Before(EyesError),
+    /// Instagram would not have it, and why.
+    Refused(String),
+    /// Publishing was asked for and no answer came: it may be out.
+    MaybeOut(EyesError),
+}
+
+impl Unsent {
+    /// What was said about it, as it came; empty where there is nothing.
+    pub fn why(&self) -> String {
+        match self {
+            Unsent::Refused(why)
+            | Unsent::Before(EyesError::Answer(why))
+            | Unsent::MaybeOut(EyesError::Answer(why)) => why.clone(),
+            Unsent::Before(_) | Unsent::MaybeOut(_) => String::new(),
+        }
+    }
+}
+
+impl From<Unsent> for EyesError {
+    fn from(unsent: Unsent) -> EyesError {
+        match unsent {
+            Unsent::Refused(why) => EyesError::Answer(why),
+            Unsent::Before(error) | Unsent::MaybeOut(error) => error,
+        }
+    }
+}
+
+/// The accounts of Instagram the connector has: what it calls each, and its
+/// name.
+pub fn accounts(cancel: &AtomicBool) -> Result<Vec<(String, String)>, EyesError> {
+    #[derive(Deserialize)]
+    struct One {
+        id: String,
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct Found {
+        accounts: Vec<One>,
+    }
+    let text = || json!({ "type": "string" });
+    let found: Found = read(connected(
+        "Call get_connectors once. Return every account of the connector \"instagram\" and of no \
+         other: `id` and `name`, copied exactly. Without one return none.",
+        &["get_connectors"],
+        &object(json!({
+            "accounts": {
+                "type": "array",
+                "items": object(json!({ "id": text(), "name": text() })),
+            },
+        })),
+        cancel,
+    )?)?;
+    let found = found.accounts.into_iter();
+    Ok(found
+        .filter(|one| !one.id.is_empty())
+        .map(|one| (one.id, one.name))
+        .collect())
 }
 
 /// Publishes `clip` on the account `id` with `caption`: it is out there
@@ -143,12 +326,12 @@ pub fn publish(
     second: f64,
     cancel: &AtomicBool,
 ) -> Result<String, EyesError> {
-    #[derive(Deserialize)]
-    struct Link {
-        link: String,
-    }
-    let text = || json!({ "type": "string" });
-    let schema = object(json!({ "link": text() }));
+    publish_as(id, clip, caption, second, Shown::All, cancel).map_err(EyesError::from)
+}
+
+/// Has the file at `clip` where Instagram can fetch it, and returns the
+/// address.
+fn upload(id: &str, clip: &Path, cancel: &AtomicBool) -> Result<String, EyesError> {
     let place: Link = read(connected(
         &format!(
             "Call instagram_upload_video for the account {} once. Return in `link` the address it \
@@ -156,7 +339,7 @@ pub fn publish(
             json!(id)
         ),
         &["instagram_upload_video"],
-        &schema,
+        &object(json!({ "link": { "type": "string" } })),
         cancel,
     )?)?;
     if !ours(&place.link) {
@@ -171,24 +354,49 @@ pub fn publish(
     if cancel.load(Ordering::Relaxed) {
         return Err(EyesError::Cancelled);
     }
-    let out: Link = read(connected(
+    Ok(link)
+}
+
+#[derive(Deserialize)]
+struct Link {
+    link: String,
+}
+
+/// [`publish`], for those `shown` says.
+pub fn publish_as(
+    id: &str,
+    clip: &Path,
+    caption: &str,
+    second: f64,
+    shown: Shown,
+    cancel: &AtomicBool,
+) -> Result<String, Unsent> {
+    let link = upload(id, clip, cancel).map_err(Unsent::Before)?;
+    let out = connected(
         &format!(
             "The person has approved this and pressed Publish. Call instagram_create_video_post \
-             exactly once, with account {}, video_url {}, caption {}, thumb_offset {}, \
-             is_ai_generated true. Do not call it a second time, whatever it answers. Return in \
-             `link` the address of the post or, when there is none, its id; when it failed, \
-             \"failed: \" and why.",
+             exactly once, with account {}, video_url {}, caption {}, thumb_offset {}, {}\
+             is_ai_generated true. Do not call it a second time, whatever it answers, and do not \
+             leave any of these out. Return in `link` the address of the post or, when there is \
+             none, its id; when it failed, \"failed: \" and why.",
             json!(id),
             json!(link),
             json!(caption),
             (second.max(0.0) * 1000.0).round() as u64,
+            shown.told(),
         ),
         &["instagram_create_video_post"],
-        &schema,
+        &object(json!({ "link": { "type": "string" } })),
         cancel,
-    )?)?;
+    )
+    .and_then(read::<Link>)
+    .map_err(|error| match error {
+        // Claude was not there to be asked.
+        EyesError::NoClaude | EyesError::SignedOut => Unsent::Before(error),
+        error => Unsent::MaybeOut(error),
+    })?;
     match out.link.strip_prefix("failed:") {
-        Some(why) => Err(EyesError::Answer(why.trim().to_owned())),
+        Some(why) => Err(Unsent::Refused(why.trim().to_owned())),
         None => Ok(out.link),
     }
 }
@@ -388,6 +596,37 @@ mod tests {
         assert!(!ours("https://windsor.ai.example.com/upload"));
         assert!(!ours("https://example.com/?windsor.ai"));
         assert!(!ours("http://mcp.windsor.ai/upload"));
+    }
+
+    #[test]
+    fn the_clips_of_some_days_are_added_up_by_how_often_they_were_seen() {
+        let reel = |ago, views, watched, skipped| Reel {
+            day: crate::trends::days_ago(ago),
+            views,
+            watched,
+            skipped,
+            shares: 2,
+            ..Reel::default()
+        };
+        let reels = [
+            reel(1, 300, 10.0, 20.0),
+            reel(29, 100, 2.0, 0.0),
+            reel(30, 1000, 5.0, 5.0),
+            Reel::default(),
+        ];
+        let now = sums(&reels, 30, 0);
+        assert_eq!((now.clips, now.views, now.shares), (2, 400, 4));
+        assert!((now.watched - 8.0).abs() < 1e-9);
+        assert!((now.skipped - 20.0).abs() < 1e-9);
+        assert_eq!(sums(&reels, 60, 30).views, 1000);
+        assert_eq!(sums(&[], 30, 0), Sums::default());
+    }
+
+    #[test]
+    fn a_trial_is_told_as_one_and_an_ordinary_clip_is_not() {
+        assert_eq!(Shown::All.told(), "");
+        assert!(Shown::Trial.told().contains("\"MANUAL\""));
+        assert!(Shown::TrialThenAll.told().contains("\"SS_PERFORMANCE\""));
     }
 
     #[test]

@@ -10,7 +10,7 @@ import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button } from "../primitives/modal.slint";
 import { Words } from "scene.slint";
-import { MakeAct, MakeData, MakeTrendRow, Moving, Row } from "make-parts.slint";
+import { MakeAct, MakeData, MakeTrendRow, MakeTrialRow, Moving, Row } from "make-parts.slint";
 
 export global Watch {
     in property <image> picture;
@@ -35,6 +35,46 @@ component Mark inherits TouchArea {
         glyph: root.glyph;
         size: 18px;
         tint: root.has-hover ? Theme.accent : white;
+    }
+}
+
+// What the person thinks of the clip.
+component Taste inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> label;
+    in property <bool> chosen;
+    callback clicked();
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    height: 38px;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.accent : Theme.line;
+    background: root.chosen ? Theme.accent.with-alpha(0.25)
+        : touch.has-hover ? Theme.field-hover : Theme.field;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Icon { glyph: root.glyph; size: 16px; tint: root.chosen ? Theme.accent : Theme.fg; }
+        }
+        Text {
+            text: root.label;
+            color: root.chosen ? Theme.accent : Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -153,6 +193,8 @@ export component WatchPage inherits Rectangle {
     callback press(act: MakeAct, row: int);
     property <int> at: root.data.watch-row;
     property <MakeTrendRow> reel: root.data.trends[root.at];
+    property <bool> mine: root.data.watch-mine;
+    property <MakeTrialRow> own: root.data.trials[root.at];
     property <bool> wide: root.width >= 700px;
     property <length> tall: Math.min(700px, root.height - 48px);
     property <length> clip-w: root.wide ? root.tall * 9 / 16 : root.width - 40px;
@@ -189,7 +231,7 @@ export component WatchPage inherits Rectangle {
                 spacing: 8px;
                 Text {
                     horizontal-stretch: 1;
-                    text: "@" + root.reel.owner;
+                    text: root.mine ? root.own.title : "@" + root.reel.owner;
                     color: Theme.fg;
                     font-size: Theme.fs-lg;
                     font-weight: 700;
@@ -208,20 +250,35 @@ export component WatchPage inherits Rectangle {
                 press(act, row) => { root.press(act, row); }
             }
             Text {
-                text: root.reel.title;
+                text: root.mine ? root.own.caption : root.reel.title;
                 color: Theme.fg;
-                font-size: 16px;
-                font-weight: 700;
+                font-size: root.mine ? Theme.fs : 16px;
+                font-weight: root.mine ? 400 : 700;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
+            if !root.mine: HorizontalLayout {
                 spacing: 8px;
                 Number { number: root.reel.views; name: I18n.t("watch.views"); }
                 Number { number: root.reel.likes; name: I18n.t("watch.likes"); }
                 Number { number: root.reel.comments; name: I18n.t("watch.comments"); }
             }
             if root.wide: Rectangle { vertical-stretch: 1; }
-            Button {
+            if !root.mine: HorizontalLayout {
+                spacing: 8px;
+                Taste {
+                    glyph: root.reel.taste > 0 ? Glyph.heart : Glyph.mask-heart;
+                    label: I18n.t("trends.like");
+                    chosen: root.reel.taste > 0;
+                    clicked => { root.press(MakeAct.trends-like, root.at); }
+                }
+                Taste {
+                    glyph: Glyph.thumb-down;
+                    label: root.reel.taste < 0 ? I18n.t("trends.unhide") : I18n.t("trends.hide");
+                    chosen: root.reel.taste < 0;
+                    clicked => { root.press(MakeAct.trends-hide, root.at); }
+                }
+            }
+            if !root.mine: Button {
                 block: true;
                 large: true;
                 primary: true;
@@ -229,7 +286,7 @@ export component WatchPage inherits Rectangle {
                 label: I18n.t("trends.repeat");
                 clicked => { root.press(MakeAct.trends-repeat, root.at); }
             }
-            HorizontalLayout {
+            if !root.mine: HorizontalLayout {
                 spacing: 8px;
                 Button {
                     block: true;
@@ -244,7 +301,7 @@ export component WatchPage inherits Rectangle {
                     clicked => { root.press(MakeAct.trends-show, root.at + 1); }
                 }
             }
-            Button {
+            if !root.mine: Button {
                 block: true;
                 ghost: true;
                 label: I18n.t("watch.page");

@@ -4,6 +4,7 @@
 import { HearBar, MakeAct, MakeData, MakeField, MakePick, Mic, Row, Spoken, Writing } from "dialogs/make-parts.slint";
 import { TalkPanel } from "dialogs/chat.slint";
 import { TrendsPage, TrendsPanel } from "dialogs/trends.slint";
+import { MinePanel } from "dialogs/mine.slint";
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Button, CopyChip, Modal, Sure } from "primitives/modal.slint";
@@ -1602,7 +1603,7 @@ component WideHome inherits Rectangle {
                 SideLink {
                     height: 38px;
                     item: { name: "", glyph: Glyph.trending, external: false, title: I18n.t("trends.tabWeek") };
-                    chosen: !root.on-accounts && !root.make.talk;
+                    chosen: !root.on-accounts && !root.make.talk && !root.make.mine;
                     clicked => {
                         HomeAt.accounts = false;
                         root.make-press(MakeAct.talk-leave, 0);
@@ -1610,8 +1611,14 @@ component WideHome inherits Rectangle {
                 }
                 SideLink {
                     height: 38px;
-                    item: { name: "", glyph: Glyph.chart, external: false, title: I18n.t("trends.account") };
-                    chosen: root.on-accounts && !root.make.talk;
+                    item: { name: "", glyph: Glyph.instagram, external: false, title: I18n.t("mine.title") };
+                    chosen: root.make.mine;
+                    clicked => { root.make-press(MakeAct.mine-show, 0); }
+                }
+                SideLink {
+                    height: 38px;
+                    item: { name: "", glyph: Glyph.search, external: false, title: I18n.t("trends.account") };
+                    chosen: root.on-accounts && !root.make.talk && !root.make.mine;
                     clicked => {
                         HomeAt.accounts = true;
                         root.make-press(MakeAct.talk-leave, 0);
@@ -1756,7 +1763,18 @@ component WideHome inherits Rectangle {
         edited(field, text) => { root.make-edited(field, text); }
     }
 
-    if !root.make.talk: TrendsPanel {
+    if root.make.mine: MinePanel {
+        x: root.gutter + root.side-w + root.gutter;
+        y: 4px;
+        width: root.width - self.x - root.gutter;
+        height: root.height - 4px - root.gutter;
+        data: root.make;
+        press(act, row) => { root.make-press(act, row); }
+        edited(field, text) => { root.make-edited(field, text); }
+        chose(pick, index) => { root.make-chose(pick, index); }
+    }
+
+    if !root.make.talk && !root.make.mine: TrendsPanel {
         x: root.gutter + root.side-w + root.gutter;
         y: 4px;
         width: root.width - self.x - root.gutter;

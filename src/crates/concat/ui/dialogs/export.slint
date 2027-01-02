@@ -494,6 +494,7 @@ component ExportFooter inherits VerticalLayout {
     callback begin();
     callback cancel();
     callback reveal();
+    callback trial();
     callback again();
 
     property <bool> running: root.data.phase == ExportPhase.running;
@@ -621,6 +622,11 @@ component ExportFooter inherits VerticalLayout {
             clicked => { root.reveal(); }
         }
         Button {
+            label: I18n.t("trial.fromExport");
+            glyph: Glyph.send;
+            clicked => { root.trial(); }
+        }
+        Button {
             label: I18n.t("export.exportAgain");
             ghost: true;
             clicked => { root.again(); }
@@ -690,6 +696,7 @@ export component ExportDialog inherits Rectangle {
     callback begin();
     callback cancel();
     callback reveal();
+    callback trial();
     callback again();
 
     property <bool> running: root.data.phase == ExportPhase.running;
@@ -874,6 +881,7 @@ export component ExportDialog inherits Rectangle {
                     begin => { root.begin(); }
                     cancel => { root.cancel(); }
                     reveal => { root.reveal(); }
+                    trial => { root.trial(); }
                     again => { root.again(); }
                 }
             }

@@ -352,3 +352,13 @@ https://unsplash.com/photos/2v921tlqdXE), used under the Unsplash License. The s
 and is embedded in the app; each card is the effect's own shader run over
 it on the GPU when the app first needs the card (`concat-host`'s
 `cards.rs`).
+
+## Programs fetched for links: yt-dlp and Deno
+
+The phone remote's link tab fetches clips with yt-dlp
+(https://github.com/yt-dlp/yt-dlp, the Unlicense; its standalone macOS build
+contains parts under other licences, which its release names) and, for
+YouTube, runs JavaScript with Deno (https://github.com/denoland/deno, MIT).
+Neither is bundled or linked: each is downloaded from its makers' own
+release on GitHub when first needed, checked against the SHA-256 published
+there, and run as a program of its own.

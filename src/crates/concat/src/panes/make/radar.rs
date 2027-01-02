@@ -11,14 +11,18 @@
 use super::*;
 use concat_host::breakdown::{self, Breakdown, Stage, Trouble, Word};
 use concat_host::excel::{Cell, Sheet, workbook};
-use concat_host::trends::{self, Channel, Clip, Gathered, Outcome, Study, TrendError, Trends};
+use concat_host::trends::{
+    self, Channel, Clip, Gathered, Outcome, Study, Theme, TrendError, Trends,
+};
 
 /// What is being read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Reading {
     Week,
-    /// Claude looks at the clips of the week, or at those of the channels.
+    /// Claude looks at the clips of the channels.
     Study,
+    /// Claude looks which of the week's clips it would advise.
+    Advice,
     /// The channels, this one of them now.
     Channel(String),
     /// The one clip a film is made after is taken apart.
@@ -29,6 +33,32 @@ pub(crate) enum Reading {
 /// many days; zero is all.
 pub(super) const MOSTS: [usize; 4] = [5, 10, 20, 0];
 pub(super) const DAYS: [i64; 3] = [90, 365, 0];
+
+/// How many clips are shown at first, and how many more each time: two
+/// hundred covers at once would hold the window up.
+const PAGE: usize = 40;
+
+/// Which of the clips are shown, in the order they stand on the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Shown {
+    #[default]
+    All,
+    Advice,
+    Liked,
+    Hidden,
+    Of(Theme),
+}
+
+pub(super) const SHOWN: [Shown; 8] = [
+    Shown::All,
+    Shown::Advice,
+    Shown::Liked,
+    Shown::Hidden,
+    Shown::Of(Theme::Animation),
+    Shown::Of(Theme::Skit),
+    Shown::Of(Theme::Ad),
+    Shown::Of(Theme::Other),
+];
 
 /// A clip that was taken apart, with what came of it.
 pub(crate) type Taken = Result<(Clip, Breakdown), Trouble>;
@@ -50,6 +80,11 @@ pub(super) struct Radar {
     pub reading: Option<(Reading, Arc<AtomicBool>)>,
     /// The clip that is watched, and whether without its sound.
     pub watched: Option<watch::Watched>,
+    /// Its link, when it is one of those on the page.
+    watching: String,
+    /// Which clips are shown, and how many pages more than the first.
+    pub shown: Shown,
+    pages: usize,
     muted: bool,
     /// Out of how many days clips are being looked for.
     asked: i64,
@@ -95,6 +130,68 @@ impl Radar {
         }
     }
 
+    /// The clips of the choice that is shown, all of them.
+    pub(super) fn view(&self) -> Vec<&Clip> {
+        let kept = &self.kept;
+        match self.shown {
+            Shown::All => kept.top.iter().collect(),
+            Shown::Advice => {
+                let advice = kept.advice.iter().flatten();
+                advice
+                    .filter_map(|code| kept.top.iter().find(|clip| clip.code() == code))
+                    .collect()
+            }
+            Shown::Liked => kept.liked.iter().collect(),
+            Shown::Hidden => kept.hidden.iter().collect(),
+            Shown::Of(theme) => {
+                let top = kept.top.iter();
+                top.filter(|clip| Theme::of(clip) == theme).collect()
+            }
+        }
+    }
+
+    /// How many of them are on the page.
+    pub(super) fn on_page(&self) -> usize {
+        PAGE * (1 + self.pages)
+    }
+
+    /// How many clips there are of each choice, those hidden not counted;
+    /// nothing for the advice nobody asked for.
+    pub(super) fn counts(&self) -> [Option<usize>; 8] {
+        let kept = &self.kept;
+        let hidden: std::collections::HashSet<&str> = kept.hidden.iter().map(Clip::code).collect();
+        let left: Vec<&Clip> = kept
+            .top
+            .iter()
+            .filter(|clip| !hidden.contains(clip.code()))
+            .collect();
+        let themes: Vec<Theme> = left.iter().map(|clip| Theme::of(clip)).collect();
+        SHOWN.map(|shown| match shown {
+            Shown::All => Some(left.len()),
+            Shown::Advice => kept.advice.as_ref().map(|codes| {
+                let codes = codes.iter();
+                codes.filter(|code| !hidden.contains(code.as_str())).count()
+            }),
+            Shown::Liked => Some(kept.liked.len()),
+            Shown::Hidden => Some(kept.hidden.len()),
+            Shown::Of(theme) => Some(themes.iter().filter(|held| **held == theme).count()),
+        })
+    }
+
+    /// Throws the cover of `clip` away once nothing shows it.
+    fn drop_cover(&self, clip: &Clip) {
+        let covers = self.folder.join("covers");
+        if clip.picture.starts_with(&covers) && !self.kept.shows(&clip.picture) {
+            if let Err(error) = std::fs::remove_file(&clip.picture) {
+                log::warn!("make: {}: {error}", clip.picture.display());
+            }
+            // Goes only once it is empty.
+            if let Some(folder) = clip.picture.parent().filter(|folder| **folder != covers) {
+                let _ = std::fs::remove_dir(folder);
+            }
+        }
+    }
+
     fn save(&self, studio: &mut Studio) -> bool {
         let kept = if self.broken {
             Err("trends.json".to_owned())
@@ -125,6 +222,10 @@ impl MakePane {
                 }
             }
             MakeAct::TrendsShow => self.watch(at, studio),
+            MakeAct::TrendsLike => self.mark(at, true, studio),
+            MakeAct::TrendsHide => self.mark(at, false, studio),
+            MakeAct::TrendsMore => self.radar.pages += 1,
+            MakeAct::TrendsAdvise => self.advise(studio),
             MakeAct::WatchClose => self.radar.watched = None,
             MakeAct::WatchToggle => {
                 if let Some(watched) = &mut self.radar.watched {
@@ -143,13 +244,18 @@ impl MakePane {
             }
             MakeAct::WatchPage => {
                 let watched = self.radar.watched.take();
-                if let Some(clip) = watched.and_then(|watched| self.radar.kept.top.get(watched.at))
+                let view = self.radar.view();
+                if let Some(clip) = watched.and_then(|watched| view.get(watched.at).copied())
                     && let Err(error) = crate::platform::open_link(&clip.link)
                 {
                     studio.notify(&error, true);
                 }
             }
-            MakeAct::TrendsRepeat => self.repeat(at, studio),
+            MakeAct::TrendsRepeat => {
+                if let Some(clip) = self.radar.view().get(at).map(|clip| (*clip).clone()) {
+                    self.repeat(clip, studio);
+                }
+            }
             MakeAct::BreakdownClose => self.radar.taken = None,
             MakeAct::BreakdownSave => {
                 if let Some((clip, taken)) = &self.radar.taken {
@@ -183,7 +289,8 @@ impl MakePane {
             }
             MakeAct::TrendsTable => {
                 let kept = &self.radar.kept;
-                let sheets = [clips_sheet(&trends_title(kept.top_days), &kept.top)];
+                let clips: Vec<Clip> = self.radar.view().into_iter().cloned().collect();
+                let sheets = [clips_sheet(&trends_title(kept.top_days), &clips)];
                 save_book(&trends_title(kept.top_days), &sheets, studio);
             }
             MakeAct::ChannelAdd => {
@@ -244,6 +351,11 @@ impl MakePane {
     }
 
     pub(super) fn radar_chose(&mut self, pick: MakePick, at: usize, studio: &mut Studio) {
+        if pick == MakePick::TrendsShown {
+            self.radar.shown = SHOWN.get(at).copied().unwrap_or_default();
+            self.radar.pages = 0;
+            return;
+        }
         let wish = &mut self.radar.kept.wish;
         match pick {
             MakePick::ChannelShares => wish.sent = at == 1,
@@ -317,8 +429,7 @@ impl MakePane {
     fn find_week(&mut self, studio: &mut Studio) {
         let cost = self.radar.kept.find_cost();
         let search = self.radar.kept.search();
-        let (wanted, days) = (search.wanted, search.days);
-        self.radar.asked = days;
+        self.radar.asked = search.days;
         let Some(key) = self.may_spend(cost, studio) else {
             return;
         };
@@ -331,36 +442,8 @@ impl MakePane {
             .unwrap_or_default();
         let folder = self.radar.folder.join("covers");
         let folder = folder.join(begun.as_millis().to_string());
-        let language = language();
         if !start(move || {
-            let mut out = trends::find(&key, &search, &folder, &cancel);
-            out.found = out.found.and_then(|clips| {
-                // Instagram says it of all of them; there is nothing to choose.
-                if search.marked {
-                    return Ok(trends::keep(clips, None, wanted));
-                }
-                match eyes::choose(&clips, wanted, days, &language, &cancel) {
-                    Ok(mut fit) => {
-                        let marked = clips.iter().enumerate().filter(|(_, clip)| clip.ai);
-                        fit.extend(marked.map(|(at, _)| at + 1));
-                        log::info!("make: {} of {} trends fit", fit.len(), clips.len());
-                        let kept = trends::keep(clips, Some(&fit), wanted);
-                        if kept.is_empty() {
-                            Err(TrendError::NoneFit)
-                        } else {
-                            Ok(kept)
-                        }
-                    }
-                    Err(EyesError::Cancelled) => {
-                        trends::keep(clips, Some(&[]), wanted);
-                        Err(TrendError::Cancelled)
-                    }
-                    Err(error) => {
-                        log::warn!("make: nobody chose among the trends: {error:?}");
-                        Ok(trends::keep(clips, None, wanted))
-                    }
-                }
-            });
+            let out = trends::find(&key, &search, &folder, &cancel);
             tell(MakeMsg::TrendsRead(cost, out));
         }) {
             self.over(cost, 0.0, studio);
@@ -493,33 +576,40 @@ impl MakePane {
     /// These are the clips of the week now.
     fn week(&mut self, clips: Vec<Clip>) {
         self.radar.watched = None;
-        let covers = self.radar.folder.join("covers");
+        self.radar.shown = Shown::All;
+        self.radar.pages = 0;
         let before = std::mem::replace(&mut self.radar.kept.top, clips);
         self.radar.kept.top_days = self.radar.asked;
         self.radar.kept.found = trends::today();
         self.radar.kept.study = Study::default();
+        self.radar.kept.advice = None;
+        // What was hidden before does not come again.
+        let hidden = self.radar.kept.hidden.clone();
+        let (gone, left): (Vec<Clip>, Vec<Clip>) = std::mem::take(&mut self.radar.kept.top)
+            .into_iter()
+            .partition(|clip| hidden.iter().any(|held| held.same(clip)));
+        self.radar.kept.top = left;
         // The covers of the last list are ours to throw away.
-        for clip in before {
-            self.thumbs.borrow_mut().remove(&clip.picture);
-            if clip.picture.starts_with(&covers)
-                && let Err(error) = std::fs::remove_file(&clip.picture)
-            {
-                log::warn!("make: {}: {error}", clip.picture.display());
+        for clip in before.into_iter().chain(gone) {
+            if !self.radar.kept.shows(&clip.picture) {
+                self.thumbs.borrow_mut().remove(&clip.picture);
             }
-            // Goes only once it is empty.
-            if let Some(folder) = clip.picture.parent().filter(|folder| **folder != covers) {
-                let _ = std::fs::remove_dir(folder);
-            }
+            self.radar.drop_cover(&clip);
         }
     }
 
     /// Plays a clip in the window, or opens its page where that cannot be.
     fn watch(&mut self, at: usize, studio: &mut Studio) {
-        let Some(clip) = self.radar.kept.top.get(at) else {
+        let Some(clip) = self.radar.view().get(at).map(|clip| (*clip).clone()) else {
             return;
         };
+        // There is always one to go on to, as long as there are any.
+        if at + 1 >= self.radar.on_page() {
+            self.radar.pages += 1;
+        }
         // The one before stops first.
         self.radar.watched = None;
+        self.radar.watching.clone_from(&clip.link);
         let cover = if clip.picture.as_os_str().is_empty() {
             slint::Image::default()
         } else {
@@ -533,15 +623,97 @@ impl MakePane {
         }
     }
 
-    /// Takes a clip apart, for a film to be made after it. What was made of
-    /// it before is only shown again.
-    fn repeat(&mut self, at: usize, studio: &mut Studio) {
+    /// Plays what is at `address` in the window, as the trends are played.
+    pub(super) fn play(&mut self, address: &str, cover: slint::Image) {
+        self.radar.watched = None;
+        self.radar.watching.clear();
+        self.radar.watched = watch::Watched::begin(0, address, cover, self.radar.muted);
+    }
+
+    /// Whether a clip is being watched.
+    pub(super) fn plays(&self) -> bool {
+        self.radar.watched.is_some()
+    }
+
+    /// The person likes the clip at `at`, or hides it, or takes that back.
+    fn mark(&mut self, at: usize, liked: bool, studio: &mut Studio) {
+        let Some(clip) = self.radar.view().get(at).map(|clip| (*clip).clone()) else {
+            return;
+        };
+        self.radar.kept.mark(&clip, liked);
+        self.radar.drop_cover(&clip);
+        self.radar.save(studio);
+        // It may have left the page, or moved on it.
+        if self.radar.watched.is_some() && !self.radar.watching.is_empty() {
+            let view = self.radar.view();
+            let place = view
+                .iter()
+                .position(|clip| clip.link == self.radar.watching);
+            match (place, &mut self.radar.watched) {
+                (Some(place), Some(watched)) => watched.at = place,
+                _ => self.radar.watched = None,
+            }
+        }
+    }
+
+    /// Has Claude say which of the clips it would advise. It costs nothing
+    /// at Apify, and is only done when the person asks.
+    fn advise(&mut self, studio: &mut Studio) {
         if self.radar.reading.is_some() {
             return;
         }
-        let Some(clip) = self.radar.kept.top.get(at).cloned() else {
+        let kept = &self.radar.kept;
+        let clips: Vec<Clip> = kept
+            .top
+            .iter()
+            .filter(|clip| kept.taste(clip) != Some(false))
+            .take(eyes::ADVISED)
+            .cloned()
+            .collect();
+        if clips.is_empty() {
             return;
-        };
+        }
+        let (liked, hidden, days) = (kept.liked.clone(), kept.hidden.clone(), kept.top_days);
+        let cancel: Arc<AtomicBool> = Arc::default();
+        self.radar.reading = Some((Reading::Advice, Arc::clone(&cancel)));
+        let language = language();
+        if !start(move || {
+            let found = eyes::advise(&clips, &liked, &hidden, days, &language, &cancel);
+            tell(MakeMsg::TrendsAdvised(found.map(|places| {
+                let codes = places.iter().filter_map(|place| clips.get(place - 1));
+                codes.map(|clip| clip.code().to_owned()).collect()
+            })));
+        }) {
+            self.radar.reading = None;
+            studio.notify(&t("trends.notStudied"), true);
+        }
+    }
+
+    pub(super) fn trends_advised(
+        &mut self,
+        found: Result<Vec<String>, EyesError>,
+        studio: &mut Studio,
+    ) {
+        self.radar.reading = None;
+        match found {
+            Ok(codes) => {
+                self.radar.kept.advice = Some(codes);
+                self.radar.save(studio);
+            }
+            Err(error) => {
+                if let Some(said) = eyes_trouble(&error) {
+                    studio.notify(&said, true);
+                }
+            }
+        }
+    }
+
+    /// Takes a clip apart, for a film to be made after it. What was made of
+    /// it before is only shown again.
+    pub(super) fn repeat(&mut self, clip: Clip, studio: &mut Studio) {
+        if self.radar.reading.is_some() {
+            return;
+        }
         self.radar.watched = None;
         let folder = self.radar.folder.join("breakdowns");
         if let Some(taken) = breakdown::kept(&folder, &clip) {

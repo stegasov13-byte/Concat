@@ -939,11 +939,16 @@ fn listed(clips: &[Clip]) -> (String, Vec<Shown>) {
     (list, shown)
 }
 
-/// The numbers of those among `clips` that somebody could make with AI, the
-/// best for the person's own films first.
-pub fn choose(
+/// How many clips Claude looks through for its advice.
+pub const ADVISED: usize = 120;
+
+/// The numbers of those among `clips` that somebody could make with AI, in
+/// the order they are worth looking at. What the person `liked` and `hid`
+/// before only has a say in that order: nothing is left out for it.
+pub fn advise(
     clips: &[Clip],
-    most: usize,
+    liked: &[Clip],
+    hid: &[Clip],
     days: i64,
     language: &str,
     cancel: &AtomicBool,
@@ -951,12 +956,22 @@ pub fn choose(
     #[derive(Deserialize)]
     struct Chosen {
         clips: Vec<usize>,
+        like: Vec<usize>,
+        unlike: Vec<usize>,
     }
+    let clips = &clips[..clips.len().min(ADVISED)];
     let (list, shown) = listed(clips);
+    let marked = |clips: &[Clip]| -> String {
+        let lines = clips.iter().take(25).map(|clip| {
+            let caption: String = clip.caption.chars().take(200).collect();
+            json!({ "channel": clip.owner, "description": caption }).to_string()
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    };
     let task = format!(
         "These are Instagram clips that did well {}. The person makes short vertical \
          films with AI video tools, with a story and dialogue, and looks for clips to take an \
-         idea from. Choose those that could be made with AI from nothing and have an idea, a \
+         idea from. Name those that could be made with AI from nothing and have an idea, a \
          story or a hook to build on.\n\
          - Take: cartoons and animation of any kind, clips made with AI, acted scenes, skits and \
          dialogues, short films, commercials with an idea or a little story, fantasy, animals or \
@@ -965,20 +980,58 @@ pub fn choose(
          cinema films, series and known shows, games being played, make-up, nails, hair, cooking \
          and other tutorials, a person just talking about themselves or dancing, product shots \
          without an idea.\n\
-         - clips: the numbers of those you take, the best first, no more than {most}. Fewer is \
-         fine: take none that does not belong. You have seen only covers and descriptions; when \
-         they do not tell what a clip is, leave it out.\n\n\
-         CLIPS:\n<<<\n{list}>>>",
-        lately(days)
+         - Where from: only clips made for viewers in the USA or other English-speaking western \
+         countries, and German ones; American ones come first. Leave out clips from India and \
+         its neighbours and from any other country, also when they are described in English. \
+         Go by the language, the names, tags, places, signs and money in the description, the \
+         channel's name and on the cover, never by how somebody looks. Cartoons and clips made \
+         with AI with English or German words, or none, may stay.\n\
+         - clips: the numbers of all that belong, the best first. Decide this by the rules above \
+         alone, not by what the person liked or hid. You have seen only descriptions and some \
+         covers; when they do not tell what a clip is, leave it out.\n\
+         - like: those of them with the same kind of idea as something under LIKED.\n\
+         - unlike: those of them with the same kind of idea as at least three under HIDDEN. One \
+         hidden clip says nothing about others.\n\n\
+         LIKED:\n<<<\n{}\n>>>\n\nHIDDEN:\n<<<\n{}\n>>>\n\nCLIPS:\n<<<\n{list}>>>",
+        lately(days),
+        marked(liked),
+        marked(hid),
     );
-    let schema = object(json!({
-        "clips": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
-    }));
+    let numbers = json!({ "type": "array", "items": { "type": "integer", "minimum": 1 } });
+    let schema = object(json!({ "clips": numbers, "like": numbers, "unlike": numbers }));
     let chosen: Chosen = read(look(Work::Look, &task, &shown, &schema, language, cancel)?)?;
     let mut numbers = chosen.clips;
     numbers.retain(|number| (1..=clips.len()).contains(number));
-    numbers.truncate(most);
-    Ok(numbers)
+    Ok(by_taste(&numbers, &chosen.like, &chosen.unlike))
+}
+
+/// `numbers`, each once: two that are `like` what the person liked, then one
+/// that is not, so that there is always something else to see; and those
+/// `unlike` it last.
+fn by_taste(numbers: &[usize], like: &[usize], unlike: &[usize]) -> Vec<usize> {
+    let mut met = std::collections::HashSet::new();
+    let once: Vec<usize> = numbers
+        .iter()
+        .copied()
+        .filter(|at| met.insert(*at))
+        .collect();
+    let (last, first): (Vec<usize>, Vec<usize>) = once
+        .into_iter()
+        .partition(|at| unlike.contains(at) && !like.contains(at));
+    let (near, other): (Vec<usize>, Vec<usize>) =
+        first.into_iter().partition(|at| like.contains(at));
+    let (mut near, mut other) = (near.into_iter(), other.into_iter());
+    let mut all = Vec::new();
+    loop {
+        let before = all.len();
+        all.extend(near.by_ref().take(2));
+        all.extend(other.next());
+        if all.len() == before {
+            break;
+        }
+    }
+    all.extend(last);
+    all
 }
 
 /// The last `days`, as Claude is told of them.
@@ -1288,6 +1341,56 @@ pub fn channels(
     read(look(Work::Look, &task, &[], &schema, language, cancel)?)
 }
 
+/// Reads how the person's own `reels` did, and returns what worked and what to
+/// film next.
+pub fn own_reels(
+    reels: &[crate::instagram::Reel],
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Study, EyesError> {
+    /// More would not be read with care.
+    const MOST: usize = 100;
+    let mut list = String::new();
+    for reel in reels.iter().take(MOST) {
+        let caption: String = reel.caption.chars().take(400).collect();
+        list.push_str(
+            &json!({
+                "published": reel.day,
+                "views": reel.views,
+                "likes": reel.likes,
+                "comments": reel.comments,
+                "sent_on": reel.shares,
+                "saved": reel.saved,
+                "watched_seconds_on_average": reel.watched,
+                "left_within_3_seconds_percent": reel.skipped,
+                "description": caption,
+            })
+            .to_string(),
+        );
+        list.push('\n');
+    }
+    let task = format!(
+        "These are the person's own Instagram clips, the newest first. They make short vertical \
+         films with AI, with a story and dialogue, and want to know what worked and what to film \
+         next. You have numbers and descriptions only; you have not seen or heard the clips, so \
+         call a guess a guess. A nought for the seconds or the percentage means that Instagram did \
+         not say. A clip of the last two days is still being shown and is not to be judged yet. \
+         With fewer than five clips say that it is too early for conclusions.\n\
+         - summary: how the account does, in one or two sentences.\n\
+         - works: two to four things the best of them have in common or where viewers leave, each \
+         in one short sentence with the numbers it rests on.\n\
+         - ideas: two to four things to do in the next films, each in one short sentence.\n\n\
+         CLIPS:\n<<<\n{list}>>>"
+    );
+    let text = || json!({ "type": "string" });
+    let schema = object(json!({
+        "summary": text(),
+        "works": { "type": "array", "items": text() },
+        "ideas": { "type": "array", "items": text() },
+    }));
+    read(look(Work::Look, &task, &[], &schema, language, cancel)?)
+}
+
 /// How a caption style is written, for Claude.
 const STYLE_FORMAT: &str = r##"format = 1
 
@@ -1439,6 +1542,112 @@ pub fn caption_style(
         }
     }
     Ok(written.style)
+}
+
+/// What Claude wrote for one version of a clip.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct TrialText {
+    /// What is written under it.
+    pub caption: String,
+    /// The second of the clip that is its cover.
+    pub cover: f64,
+}
+
+/// Writes `count` descriptions for `clip`, in which `words` are said, each
+/// with a cover of its own; not one of those in `before`.
+pub fn trial_texts(
+    clip: &Path,
+    words: &str,
+    count: usize,
+    before: &[String],
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<TrialText>, EyesError> {
+    #[derive(Deserialize)]
+    struct Found {
+        versions: Vec<TrialText>,
+    }
+    let length = clip_seconds(clip);
+    let pictures: Vec<Shown> = cover_seconds(length, count)
+        .into_iter()
+        .map(|second| Shown {
+            label: format!("at {second:.1} s"),
+            file: clip.to_owned(),
+            second,
+        })
+        .collect();
+    let mut task = format!(
+        "The person publishes {count} versions of their own short film on Instagram. Write a \
+         description for each, exactly {count} in all, and choose its cover.\n\
+         - In the language spoken in the film; without speech, in that of the lettering in it, \
+         else in {language}. This rule goes before any other about the language.\n\
+         - One or two short sentences a person would write, about a feeling or a situation the \
+         viewer knows from their own life. The first words must stop someone who scrolls.\n\
+         - It ends in a question or a reason to send the film to someone.\n\
+         - Do not give away the ending. No hashtags, no quotation marks round it, no lists, at \
+         most one emoji. Do not claim anything the film does not show.\n\
+         - Every description comes at the film from another side; they are not rewordings of one \
+         another.\n\
+         - `cover` is the second of one of the pictures: a clear face or a tense moment, not a \
+         black or blurred frame, and another one for every version where there are enough.\n"
+    );
+    if !words.trim().is_empty() {
+        task.push_str(&format!("What is said in the film:\n<<<\n{words}\n>>>\n"));
+    }
+    if !before.is_empty() {
+        task.push_str("These are there already; write something else:\n");
+        for caption in before {
+            task.push_str(&format!("- {}\n", caption.replace('\n', " ")));
+        }
+    }
+    let found: Found = read(look(
+        Work::Write,
+        &task,
+        &pictures,
+        &object(json!({
+            "versions": {"type": "array", "items": object(json!({
+                "caption": {"type": "string"},
+                "cover": {"type": "number"},
+            }))},
+        })),
+        language,
+        cancel,
+    )?)?;
+    fitting(found.versions, count, length)
+}
+
+/// The seconds of a clip its cover is chosen from.
+fn cover_seconds(length: f64, count: usize) -> Vec<f64> {
+    let most = (count * 2).clamp(8, 16);
+    (0..most)
+        .map(|at| length * (at as f64 + 0.5) / most as f64)
+        .collect()
+}
+
+/// `count` of the texts, none of them empty or longer than Instagram takes.
+fn fitting(
+    versions: Vec<TrialText>,
+    count: usize,
+    length: f64,
+) -> Result<Vec<TrialText>, EyesError> {
+    const MOST: usize = 2200;
+    let found: Vec<TrialText> = versions
+        .into_iter()
+        .filter(|text| !text.caption.trim().is_empty())
+        .take(count)
+        .map(|text| TrialText {
+            caption: text.caption.trim().chars().take(MOST).collect(),
+            cover: if text.cover.is_finite() {
+                text.cover.clamp(0.0, length)
+            } else {
+                0.0
+            },
+        })
+        .collect();
+    if found.is_empty() {
+        return Err(EyesError::Answer("no description".to_owned()));
+    }
+    Ok(found)
 }
 
 /// What Claude found for one caption.
@@ -1973,6 +2182,35 @@ fn sorted(checked: Checked, frames: usize) -> Review {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taste_changes_the_order_and_leaves_nothing_out() {
+        let all = by_taste(&[1, 2, 3, 4, 5, 6, 2], &[3, 4, 5, 9], &[1, 5]);
+        assert_eq!(all, [3, 4, 2, 5, 6, 1]);
+        assert_eq!(by_taste(&[2, 1], &[], &[]), [2, 1]);
+    }
+
+    #[test]
+    fn a_description_is_neither_empty_nor_past_the_clip() {
+        let text = |caption: &str, cover| TrialText {
+            caption: caption.to_owned(),
+            cover,
+        };
+        let found = fitting(
+            vec![
+                text(" ", 1.0),
+                text(" Wem? ", 99.0),
+                text("Wann?", -1.0),
+                text("x", 2.0),
+            ],
+            2,
+            30.0,
+        );
+        assert_eq!(found, Ok(vec![text("Wem?", 30.0), text("Wann?", 0.0)]));
+        assert!(fitting(vec![text("", 1.0)], 1, 30.0).is_err());
+        assert_eq!(cover_seconds(30.0, 3).len(), 8);
+        assert!(cover_seconds(30.0, 10).len() <= MOST_PICTURES);
+    }
 
     #[test]
     fn a_wish_for_a_caption_is_held_to_it() {

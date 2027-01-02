@@ -47,13 +47,17 @@ mod afar;
 mod cards;
 mod chat;
 mod ear;
+mod link;
 mod listen;
+mod mine;
 mod out;
 mod phone;
 mod radar;
+mod reels;
 mod shelf;
 mod show;
 mod talk;
+mod trial;
 mod watch;
 
 use accounts::Signing;
@@ -61,6 +65,7 @@ pub use afar::inbox;
 use cards::Confirm;
 pub use ear::Ear;
 use ear::Hearing;
+use mine::Mine;
 use out::Out;
 pub use phone::listener;
 use radar::{Radar, Reading};
@@ -69,6 +74,7 @@ use show::Lists;
 pub use show::step_name;
 use talk::Away;
 pub use talk::moment;
+use trial::Trying;
 
 /// The pages of the settings that are this card's.
 pub const ACCOUNTS_PAGE: i32 = 6;
@@ -151,7 +157,11 @@ pub enum MakeMsg {
     /// All of it is written down, or it could not be.
     Heard(Result<(), String>),
 
-    ReelsRead(Result<Profile, EyesError>),
+    ReelsRead(String, Result<Profile, EyesError>),
+    /// Where an account is connected, and what Claude says of the clips of
+    /// one.
+    MineConnect(Result<String, EyesError>),
+    MineStudied(String, Result<concat_host::trends::Study, EyesError>),
     ReelFetched(PathBuf, Result<PathBuf, String>),
     OutChosen(PathBuf),
     Published(Result<String, EyesError>),
@@ -166,6 +176,8 @@ pub enum MakeMsg {
         f64,
         concat_host::trends::Outcome<Vec<concat_host::trends::Clip>>,
     ),
+    /// What Claude advises of the trends, by their codes.
+    TrendsAdvised(Result<Vec<String>, EyesError>),
     /// Which channel is being read, what all of them brought, and what
     /// Claude makes of it.
     ChannelNow(String),
@@ -174,6 +186,21 @@ pub enum MakeMsg {
     /// How far the clip that is taken apart is, and what came of it.
     ClipStage(concat_host::breakdown::Stage),
     ClipTaken(Box<radar::Taken>),
+
+    /// Trial reels: the clip they are made of, how far that is, and what
+    /// came of it.
+    TrialClip(PathBuf),
+    /// What the work for the phone's link says, and which work.
+    Link(u64, link::News),
+    TrialStage(concat_host::trials::Stage),
+    TrialPrepared(Box<trial::Prepared>),
+    /// Another description for one of them.
+    TrialText(u64, Result<String, EyesError>),
+    /// The accounts of Instagram there are.
+    TrialAccounts(Result<Vec<(String, String)>, EyesError>),
+    /// It is time to look whether one is due, and what became of it.
+    TrialTurn,
+    TrialSent(u64, Result<String, instagram::Unsent>),
 }
 
 /// What is chosen for pictures, or for clips.
@@ -312,6 +339,10 @@ pub struct MakePane {
     shown: Option<Shown>,
     out: Out,
     radar: Radar,
+    mine: Mine,
+    /// What the phone gave a link of.
+    link: link::Link,
+    trying: Trying,
     /// What the phone wants the film to be that it has just begun.
     wanted: Option<afar::Wanted>,
 }
@@ -525,6 +556,9 @@ impl MakePane {
             shelf: Some(Shelf::open(&dirs.data)),
             out: Out::open(&dirs.data),
             radar: Radar::open(dirs),
+            mine: Mine::open(dirs),
+            link: link::Link::open(&dirs.data),
+            trying: Trying::open(dirs),
             photo: Choice {
                 size: 1,
                 ..Choice::default()
@@ -807,18 +841,29 @@ impl MakePane {
             MakeMsg::Said(piece) => self.said_aloud(&piece, studio),
             MakeMsg::Heard(found) => self.heard(found, studio),
 
-            MakeMsg::ReelsRead(found) => self.reels_read(found, studio),
+            MakeMsg::ReelsRead(wanted, found) => self.reels_read(&wanted, found, studio),
+            MakeMsg::MineConnect(found) => self.mine_connect(found, studio),
+            MakeMsg::MineStudied(id, found) => self.mine_studied(id, found, studio),
             MakeMsg::ReelFetched(project, found) => self.reel_fetched(&project, found, studio),
             MakeMsg::OutChosen(path) => self.out.clip = Some(path),
             MakeMsg::Published(found) => self.published(found, studio),
             MakeMsg::AgainStage(stage) => self.out.busy = out::busy(stage),
             MakeMsg::AgainDone(found) => self.again_done(found, studio),
             MakeMsg::TrendsRead(reserved, brought) => self.trends_read(reserved, brought, studio),
+            MakeMsg::TrendsAdvised(found) => self.trends_advised(found, studio),
             MakeMsg::ClipStage(stage) => self.clip_stage(stage),
             MakeMsg::ClipTaken(found) => self.clip_taken(*found, studio),
             MakeMsg::ChannelNow(name) => self.channel_now(name),
             MakeMsg::ChannelsRead(reserved, out) => self.channels_read(reserved, out, studio),
             MakeMsg::ChannelsStudied(found) => self.channels_studied(found, studio),
+            MakeMsg::Link(run, news) => self.link.heard(run, news),
+            MakeMsg::TrialClip(path) => self.prepare_trials(trial::Source::Clip(path), studio),
+            MakeMsg::TrialStage(stage) => self.trial_stage(stage),
+            MakeMsg::TrialPrepared(found) => self.trials_prepared(*found, studio),
+            MakeMsg::TrialText(id, found) => self.trial_text(id, found, studio),
+            MakeMsg::TrialAccounts(found) => self.trial_accounts(found, studio),
+            MakeMsg::TrialTurn => self.turn_trials(studio),
+            MakeMsg::TrialSent(id, found) => self.trial_sent(id, found, studio),
         }
     }
 
@@ -988,6 +1033,10 @@ impl MakePane {
             | MakeAct::TrendsStop
             | MakeAct::TrendsShow
             | MakeAct::TrendsRepeat
+            | MakeAct::TrendsLike
+            | MakeAct::TrendsHide
+            | MakeAct::TrendsMore
+            | MakeAct::TrendsAdvise
             | MakeAct::TrendsTable
             | MakeAct::WatchClose
             | MakeAct::WatchToggle
@@ -1005,6 +1054,41 @@ impl MakePane {
             | MakeAct::ChannelStudy
             | MakeAct::KeepTrendsKey
             | MakeAct::ChangeTrendsKey => self.press_radar(act, at, studio),
+
+            MakeAct::MineShow
+            | MakeAct::MineAccounts
+            | MakeAct::MineAccount
+            | MakeAct::MineConnect
+            | MakeAct::MineStudy
+            | MakeAct::MineCopies => self.press_mine(act, at, studio),
+
+            MakeAct::TrialShow
+            | MakeAct::TrialFile
+            | MakeAct::TrialFilms
+            | MakeAct::TrialFilm
+            | MakeAct::TrialStop
+            | MakeAct::TrialOther
+            | MakeAct::TrialKeep
+            | MakeAct::TrialDrop
+            | MakeAct::TrialQueue
+            | MakeAct::TrialBack
+            | MakeAct::TrialAccount
+            | MakeAct::TrialAgree
+            | MakeAct::TrialHalt
+            | MakeAct::TrialPlan
+            | MakeAct::TrialSooner
+            | MakeAct::TrialAfter
+            | MakeAct::TrialNextDay
+            | MakeAct::TrialWatch
+            | MakeAct::TrialCover
+            | MakeAct::TrialAnew
+            | MakeAct::TrialType
+            | MakeAct::TrialEarlier
+            | MakeAct::TrialLater
+            | MakeAct::TrialEdit
+            | MakeAct::TrialRemove
+            | MakeAct::TrialAgain
+            | MakeAct::TrialPage => self.press_trial(act, at, studio),
 
             MakeAct::CreateFilm => {
                 let idea = self.idea.trim().to_owned();
@@ -1102,6 +1186,7 @@ impl MakePane {
             MakeField::Channel | MakeField::TrendsKey | MakeField::TrendsLimit => {
                 self.radar_edited(field, text, studio)
             }
+            MakeField::TrialCaption => self.trial_edited(text, studio),
             MakeField::ShelfQuery => {
                 if let Some(shown) = &mut self.shown {
                     shown.query = text;
@@ -1172,8 +1257,13 @@ impl MakePane {
             | MakePick::TrendsTop
             | MakePick::TrendsDays
             | MakePick::TrendsLeast
-            | MakePick::TrendsMarked => {
+            | MakePick::TrendsMarked
+            | MakePick::TrendsShown => {
                 self.radar_chose(pick, at, studio);
+            }
+            MakePick::MineTab => self.mine.tab = at as i32,
+            MakePick::TrialCount | MakePick::TrialGap | MakePick::TrialGraduates => {
+                self.trial_chose(pick, at, studio);
             }
             MakePick::ModelWrite
             | MakePick::ModelLook

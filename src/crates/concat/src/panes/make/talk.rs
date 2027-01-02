@@ -445,6 +445,7 @@ impl MakePane {
         match act {
             MakeAct::TalkShow => {
                 self.talking = true;
+                self.mine.open = false;
                 if self.talk.is_none() {
                     let newest = self.talks().into_iter().next().map(|(folder, _)| folder);
                     self.show_talk(newest, studio);
@@ -452,6 +453,7 @@ impl MakePane {
             }
             MakeAct::TalkLeave => {
                 self.talking = false;
+                self.mine.open = false;
                 self.dropping = None;
             }
             MakeAct::BackToFilm => {
