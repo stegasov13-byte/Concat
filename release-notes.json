@@ -1,20 +1,23 @@
 {
   "ru": [
-    "Тренды: самые просматриваемые ролики со всего мира за сегодня, 2 дня или неделю, без списка каналов.",
-    "Тренды: можно выбрать, от скольких просмотров показывать, и оставить только ролики с пометкой ИИ.",
-    "Голосовой ввод: видно, что вас слышно, и текст появляется уже во время речи.",
-    "Голосовой ввод понимает немецкие вставки в русской речи, если скачана быстрая модель."
+    "Телефон: с него теперь делается весь ролик, от идеи и фото до готового фильма.",
+    "Телефон: сеть, аккаунт, оплата и качество выбираются прямо там, а перед запуском видно, что и за сколько отправится.",
+    "Телефон: порядок блоков, субтитры, сборка, скачивание ролика и публикация в Instagram с подтверждением.",
+    "Телефон: чат с Claude без ролика, скиллы и фото к сообщению.",
+    "Mac: программа может открываться сама при включении. Это выключатель в настройках, в разделе пульта."
   ],
   "de": [
-    "Trends: die meistgesehenen Clips aus aller Welt von heute, aus 2 Tagen oder einer Woche, ohne Kanalliste.",
-    "Trends: Du wählst, ab wie vielen Aufrufen, und ob nur Clips mit KI-Hinweis.",
-    "Spracheingabe: Du siehst, dass du gehört wirst, und der Text erscheint schon beim Sprechen.",
-    "Die Spracheingabe versteht mehrere Sprachen gemischt, wenn das schnelle Modell geladen ist."
+    "Handy: Ein ganzer Clip entsteht jetzt von dort, von der Idee und den Fotos bis zum fertigen Film.",
+    "Handy: Modell, Konto, Bezahlung und Qualität wählst du direkt dort, und vor dem Start siehst du, was zu welchem Preis gesendet wird.",
+    "Handy: Reihenfolge der Blöcke, Untertitel, Export, Herunterladen und Veröffentlichen auf Instagram mit Bestätigung.",
+    "Handy: Chat mit Claude ohne Clip, Skills und Fotos zur Nachricht.",
+    "Mac: Das Programm kann beim Einschalten von selbst starten. Der Schalter steht in den Einstellungen bei der Fernbedienung."
   ],
   "en": [
-    "Trends: the most watched clips from the whole world of today, 2 days or a week, without a list of channels.",
-    "Trends: choose from how many views on, and whether only clips labelled AI.",
-    "Voice input: you can see that you are heard, and the text appears while you speak.",
-    "Voice input understands languages mixed, once the fast model is downloaded."
+    "Phone: a whole film is now made from there, from the idea and the photos to the finished video.",
+    "Phone: choose model, account, payment and quality right there, and see what is sent for how much before it is.",
+    "Phone: order of the clips, captions, export, download, and publishing to Instagram after you confirm.",
+    "Phone: chat with Claude without a film, with skills and photos.",
+    "Mac: the program can open by itself when the Mac is switched on. The switch is in the settings, with the remote control."
   ]
 }
