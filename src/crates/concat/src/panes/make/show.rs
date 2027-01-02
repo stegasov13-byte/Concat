@@ -10,8 +10,8 @@ use super::*;
 use crate::studio::sync;
 use crate::ui::{
     MakeAccountRow, MakeCardRow, MakeChangeRow, MakeFactRow, MakeFoundRow, MakeJobRow, MakeLineRow,
-    MakePictureRow, MakeReelRow, MakeSaidRow, MakeShelfRow, MakeShotRow, MakeSkillRow, MakeSpanRow,
-    MakeTalkRow, MakeTrendRow, MakeVoiceRow,
+    MakeMineRow, MakePictureRow, MakeReelRow, MakeSaidRow, MakeShelfRow, MakeShotRow, MakeSkillRow,
+    MakeSpanRow, MakeTalkRow, MakeTrendRow, MakeTrialRow, MakeVoiceRow,
 };
 use concat_host::breakdown::Stage;
 use concat_host::dreamina::{image_free, image_ratios, image_sizes};
@@ -37,6 +37,14 @@ pub(super) struct Lists {
     chosen: Rc<VecModel<SharedString>>,
     skill_rows: Rc<VecModel<MakeSkillRow>>,
     talks: Rc<VecModel<MakeTalkRow>>,
+    pub mine_accounts: Rc<VecModel<SharedString>>,
+    pub mine_numbers: Rc<VecModel<SharedString>>,
+    pub mine_notes: Rc<VecModel<SharedString>>,
+    pub mine_best: Rc<VecModel<MakeMineRow>>,
+    pub trials: Rc<VecModel<MakeTrialRow>>,
+    pub trial_counts: Rc<VecModel<SharedString>>,
+    pub trial_gaps: Rc<VecModel<SharedString>>,
+    pub trial_films: Rc<VecModel<SharedString>>,
     cards: Rc<VecModel<MakeCardRow>>,
     pictures: Rc<VecModel<MakePictureRow>>,
     accounts: Rc<VecModel<MakeAccountRow>>,
@@ -44,6 +52,7 @@ pub(super) struct Lists {
     shelf: Rc<VecModel<MakeShelfRow>>,
     reels: Rc<VecModel<MakeReelRow>>,
     trends: Rc<VecModel<MakeTrendRow>>,
+    counts: Rc<VecModel<SharedString>>,
     channels: Rc<VecModel<MakeFoundRow>>,
     tops: Rc<VecModel<SharedString>>,
     days: Rc<VecModel<SharedString>>,
@@ -82,12 +91,15 @@ pub(super) struct Lists {
 }
 
 /// `rows` in `list`, and the list for the window.
-fn put<T: Clone + PartialEq + 'static>(list: &Rc<VecModel<T>>, rows: Vec<T>) -> ModelRc<T> {
+pub(super) fn put<T: Clone + PartialEq + 'static>(
+    list: &Rc<VecModel<T>>,
+    rows: Vec<T>,
+) -> ModelRc<T> {
     sync(list, rows);
     ModelRc::from(Rc::clone(list))
 }
 
-fn put_names(
+pub(super) fn put_names(
     list: &Rc<VecModel<SharedString>>,
     names: impl IntoIterator<Item = String>,
 ) -> ModelRc<SharedString> {
@@ -95,13 +107,13 @@ fn put_names(
 }
 
 /// `lines` as points under one another.
-fn points(lines: &[String]) -> SharedString {
+pub(super) fn points(lines: &[String]) -> SharedString {
     let lines: Vec<String> = lines.iter().map(|line| format!("•\u{a0}{line}")).collect();
     lines.join("\n").into()
 }
 
 /// `number` with one place after the point, as the language writes it.
-fn tenth(number: f64) -> String {
+pub(super) fn tenth(number: f64) -> String {
     let text = format!("{number:.1}");
     let text = text.strip_suffix(".0").unwrap_or(&text);
     text.replace('.', &t("format.point"))
@@ -672,7 +684,10 @@ impl MakePane {
         data.trends_spent = dollars(kept.spent()).into();
         data.trends_most = dollars(kept.limit).into();
         let tops = concat_host::trends::TOPS;
-        data.trends_tops = put_names(&self.lists.tops, tops.map(|top| top.to_string()));
+        data.trends_tops = put_names(
+            &self.lists.tops,
+            tops.map(|top| concat_host::trends::at_most(top, kept.marked).to_string()),
+        );
         let place = tops.iter().position(|top| *top == kept.wanted);
         data.trends_top = place.unwrap_or(tops.len() - 1) as i32;
         let spans = concat_host::trends::SPANS;
@@ -697,7 +712,9 @@ impl MakePane {
             kept.top_days
         };
         data.trends_title = radar::trends_title(shown).into();
-        data.trends_wanted = kept.wanted.to_string().into();
+        data.trends_wanted = concat_host::trends::at_most(kept.wanted, kept.marked)
+            .to_string()
+            .into();
         // The launch screen shows them too.
         if !radar.open && self.project.is_some() {
             return;
@@ -713,21 +730,37 @@ impl MakePane {
                 Stage::Watching(part, parts) => tf("breakdown.watching", &[part, parts]),
                 Stage::Concluding => t("breakdown.concluding"),
             },
-            Some((Reading::Study, _)) => t("trends.studying"),
+            Some((Reading::Study | Reading::Advice, _)) => t("trends.studying"),
             Some((Reading::Channel(name), _)) => tf("trends.reading", &[name]),
         }
         .into();
         data.find_price = dollars(kept.find_cost()).into();
         if !kept.found.is_empty() {
-            data.trends_found = tf("trends.found", &[&kept.found]).into();
+            data.trends_found = tf("trends.found", &[&kept.top.len(), &kept.found]).into();
         }
         let number = |number: Option<u64>| number.map_or_else(|| "–".to_owned(), grouped);
+        data.trends_counts = put_names(
+            &self.lists.counts,
+            radar
+                .counts()
+                .map(|count| count.map_or_else(String::new, |count| count.to_string())),
+        );
+        let place = radar::SHOWN.iter().position(|shown| *shown == radar.shown);
+        data.trends_shown = place.unwrap_or(0) as i32;
+        data.trends_advised = kept.advice.is_some();
+        let view = radar.view();
+        data.trends_more = view.len().saturating_sub(radar.on_page()) as i32;
         data.trends = put(
             &self.lists.trends,
-            kept.top
-                .iter()
+            view.iter()
+                .take(radar.on_page())
                 .enumerate()
                 .map(|(row, clip)| MakeTrendRow {
+                    taste: match kept.taste(clip) {
+                        None => 0,
+                        Some(true) => 1,
+                        Some(false) => -1,
+                    },
                     name: format!("{}. @{} · {}", row + 1, clip.owner, clip.day).into(),
                     numbers: tf(
                         "trends.numbers",
@@ -1002,23 +1035,7 @@ impl MakePane {
                 .profile
                 .iter()
                 .flat_map(|profile| &profile.reels)
-                .map(|reel| MakeReelRow {
-                    day: reel.day.as_str().into(),
-                    caption: reel.caption.replace('\n', " ").into(),
-                    numbers: tf(
-                        "make.reelNumbers",
-                        &[
-                            &reel.views,
-                            &reel
-                                .likes
-                                .map_or_else(|| "–".to_owned(), |likes| likes.to_string()),
-                            &reel.shares,
-                            &format!("{:.1}", reel.watched),
-                            &format!("{:.0}", reel.skipped),
-                        ],
-                    )
-                    .into(),
-                })
+                .map(|reel| self.reel_row(reel))
                 .collect(),
         );
     }
@@ -1173,6 +1190,8 @@ impl MakePane {
         }
         if self.project.is_none() {
             self.home_data(&mut data);
+            self.mine_data(&mut data);
+            self.trial_data(&mut data);
         }
         if !self.open {
             return data;

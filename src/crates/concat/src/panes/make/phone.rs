@@ -13,7 +13,7 @@ use super::cards::{Progress, progress};
 use super::radar::{Reading, called, dollars};
 use super::*;
 use concat_host::breakdown::Stage;
-use concat_host::trends::{Clip, SPANS, TOPS};
+use concat_host::trends::{Clip, SPANS, TOPS, at_most};
 use serde_json::{Value, json};
 
 /// How much of a step's chat the phone is given.
@@ -95,6 +95,7 @@ impl MakePane {
                 "queue": self.phone_queue(&jobs),
                 "videos": self.phone_videos(),
                 "afar": self.afar_state(studio),
+                "link": self.link.state(),
                 "notice": {
                     "token": studio.toast.token,
                     "text": studio.toast.message,
@@ -107,9 +108,12 @@ impl MakePane {
     fn phone_trends(&self) -> Value {
         let kept = &self.radar.kept;
         let place = |found: Option<usize>, last: usize| found.unwrap_or(last);
+        // All of them would be much for a phone to ask for every second.
         let items: Vec<Value> = kept
             .top
             .iter()
+            .filter(|clip| kept.taste(clip) != Some(false))
+            .take(60)
             .map(|clip| {
                 json!({
                     "link": clip.link,
@@ -131,7 +135,7 @@ impl MakePane {
             "title": radar::trends_title(if kept.top.is_empty() { kept.days } else { kept.top_days }),
             "found": kept.found,
             "reading": self.phone_reading(),
-            "tops": TOPS,
+            "tops": TOPS.map(|top| at_most(top, kept.marked)),
             "top": place(TOPS.iter().position(|top| *top == kept.wanted), TOPS.len() - 1),
             "spans": [t("trends.today"), t("trends.days"), t("trends.week")],
             "span": place(SPANS.iter().position(|days| *days == kept.days), SPANS.len() - 1),
@@ -148,7 +152,7 @@ impl MakePane {
             None => String::new(),
             Some((_, cancel)) if cancel.load(Ordering::Relaxed) => t("trends.stopping"),
             Some((Reading::Week, _)) => t("trends.finding"),
-            Some((Reading::Study, _)) => t("trends.studying"),
+            Some((Reading::Study | Reading::Advice, _)) => t("trends.studying"),
             Some((Reading::Channel(name), _)) => tf("trends.reading", &[name]),
             Some((Reading::Clip(stage), _)) => match stage {
                 Stage::Fetching => t("trends.fetching"),
@@ -414,6 +418,7 @@ impl MakePane {
             .chain(self.radar.kept.top.iter().map(|clip| &clip.picture))
             .chain(self.steps.cards.iter().flat_map(|card| &card.files))
             .chain(jobs.iter().filter_map(|job| job.order.images.first()))
+            .chain(self.link.files())
             .find(|path| name_of(path) == name)
             .cloned()
             .or_else(|| self.afar_file(name, studio))
@@ -435,6 +440,7 @@ impl MakePane {
             || !self.away.is_empty()
             || self.running.is_some()
             || self.radar.reading.is_some()
+            || self.link.at_work()
     }
 
     // ── what it may press ──
@@ -484,10 +490,10 @@ impl MakePane {
                 }
                 let link = text("link");
                 let at = |clip: &Clip| !link.is_empty() && clip.link == link;
-                match self.radar.kept.top.iter().position(at) {
-                    Some(at) => {
+                match self.radar.kept.top.iter().find(|clip| at(clip)).cloned() {
+                    Some(clip) => {
                         self.radar.taken = None;
-                        self.press_radar(MakeAct::TrendsRepeat, at, studio);
+                        self.repeat(clip, studio);
                         fine()
                     }
                     None => Err("Этого ролика уже нет в ленте.".to_owned()),
@@ -506,6 +512,11 @@ impl MakePane {
                 }
                 self.press_radar(MakeAct::BreakdownFilm, 0, studio);
                 fine()
+            }
+
+            // ── a link ──
+            "link-look" | "link-video" | "link-text" | "link-stop" => {
+                self.phone_link(order, studio)
             }
 
             // ── the queue ──
@@ -795,6 +806,22 @@ mod tests {
         let refused = |done: Done| done.expect_err("refused");
         let order = json!({ "do": "ask", "text": "x" });
         refused(pane.phone_act(&order, &mut studio));
+
+        // A link is looked at only when it is one, and nothing is fetched
+        // without one.
+        for (order, why) in [
+            (
+                json!({ "do": "link-look", "link": "https://example.com/a" }),
+                "не подходит",
+            ),
+            (json!({ "do": "link-video" }), "вставьте ссылку"),
+            (json!({ "do": "link-text" }), "вставьте ссылку"),
+        ] {
+            let said = refused(pane.phone_act(&order, &mut studio));
+            assert!(said.contains(why), "{said}");
+        }
+        assert_eq!(pane.phone_state(&studio)["link"]["doing"], Value::Null);
+        assert!(!pane.at_work());
 
         pane.project = Some(project);
         pane.view = Step::Video as usize;

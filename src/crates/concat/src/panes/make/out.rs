@@ -51,6 +51,38 @@ impl Out {
     }
 }
 
+impl Out {
+    /// Lets go of what was read: another account is looked at.
+    pub(super) fn forget(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if self.busy == 1 {
+            self.busy = 0;
+        }
+        self.profile = None;
+        let _ = std::fs::remove_file(&self.file);
+    }
+
+    fn covers(&self) -> PathBuf {
+        self.file.with_file_name("instagram-covers")
+    }
+
+    /// Throws away the covers of clips that are not in the list any more.
+    fn tidy(&self) {
+        let kept: std::collections::BTreeSet<&Path> = self
+            .profile
+            .iter()
+            .flat_map(|profile| &profile.reels)
+            .map(|reel| reel.picture.as_path())
+            .collect();
+        let there = std::fs::read_dir(self.covers()).into_iter().flatten();
+        for file in there.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+            if !kept.contains(file.as_path()) {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+}
+
 impl MakePane {
     pub(super) fn press_out(&mut self, act: MakeAct, at: usize, studio: &mut Studio) {
         match act {
@@ -61,8 +93,10 @@ impl MakePane {
                 self.out.cancel = Arc::default();
                 let cancel = Arc::clone(&self.out.cancel);
                 self.out.busy = 1;
+                let (wanted, covers) = (self.account().to_owned(), self.out.covers());
                 if !start(move || {
-                    tell(MakeMsg::ReelsRead(instagram::profile(DAYS, &cancel)));
+                    let found = instagram::profile(DAYS, &wanted, &covers, &cancel);
+                    tell(MakeMsg::ReelsRead(wanted, found));
                 }) {
                     self.out.busy = 0;
                 }
@@ -134,10 +168,35 @@ impl MakePane {
         self.out.profile.as_ref()?.reels.get(at)
     }
 
-    pub(super) fn reels_read(&mut self, found: Result<Profile, EyesError>, studio: &mut Studio) {
+    /// `wanted` is the account it was asked of, empty for whichever there is.
+    pub(super) fn reels_read(
+        &mut self,
+        wanted: &str,
+        found: Result<Profile, EyesError>,
+        studio: &mut Studio,
+    ) {
+        // Another one was chosen meanwhile, and is being read.
+        let other = match &found {
+            Ok(profile) if wanted.is_empty() => {
+                !self.account().is_empty() && profile.id != self.account()
+            }
+            Err(EyesError::Cancelled) if wanted.is_empty() => !self.account().is_empty(),
+            _ => wanted != self.account() && !wanted.is_empty(),
+        };
+        if other {
+            return;
+        }
         self.out.busy = 0;
         match found {
+            // The connector has no account.
+            Ok(profile) if profile.id.is_empty() => {
+                self.mine.none = true;
+                self.out.forget();
+                self.choose_account(String::new(), String::new(), studio);
+            }
             Ok(profile) => {
+                self.mine.none = false;
+                self.choose_account(profile.id.clone(), profile.name.clone(), studio);
                 let written = serde_json::to_string(&profile)
                     .map_err(std::io::Error::from)
                     .and_then(|text| std::fs::write(&self.out.file, text));
@@ -145,6 +204,7 @@ impl MakePane {
                     log::warn!("make: {}: {error}", self.out.file.display());
                 }
                 self.out.profile = Some(profile);
+                self.out.tidy();
             }
             Err(error) => {
                 if let Some(said) = eyes_trouble(&error) {
