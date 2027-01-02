@@ -298,6 +298,13 @@ pub struct Steps {
     /// Claude answered while the person was elsewhere.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// The whole film, each time it was exported, the newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub films: Vec<PathBuf>,
+    /// What was sent out to be seen by everybody: it is not sent a second
+    /// time without a word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub published: Vec<PathBuf>,
 }
 
 impl Steps {
