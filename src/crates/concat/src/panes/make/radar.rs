@@ -472,9 +472,11 @@ impl MakePane {
         out: Outcome<Vec<Clip>>,
         studio: &mut Studio,
     ) {
+        let wordless = out.wordless;
         let trouble = out.found.map(|clips| self.week(clips)).err();
         self.over(reserved, out.cost, studio);
         match trouble {
+            None if wordless => studio.notify(&t("trends.wordless"), true),
             // What is in them the person sees for themselves.
             None => {}
             Some(error) => {

@@ -1094,6 +1094,7 @@ impl MakePane {
                     writing: self.writing_in(&folder),
                     unread: said.unread,
                     current: self.talk.as_ref() == Some(&folder),
+                    asked: self.dropping.as_ref() == Some(&folder),
                 })
                 .collect(),
         );
