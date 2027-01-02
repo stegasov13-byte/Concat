@@ -1,23 +1,29 @@
 {
   "ru": [
-    "Тренды: поиск по темам снова приносит свежие ролики. В прошлой версии он за короткий срок почти ничего не находил.",
-    "Тренды: немецкие, русские и другие темы ищутся отдельно, а спорт и новости больше не вытесняют остальное.",
-    "Тренды: если по темам ничего не нашлось, программа прямо об этом говорит.",
-    "Телефон: внизу экрана больше нет пустой полосы, кнопки стоят у самого края.",
-    "Чаты с Claude можно удалять, а перед удалением чата или проекта из списка программа спрашивает."
+    "Новая вкладка «Ссылка» в пульте на телефоне: вставьте ссылку на ролик из Instagram, Facebook или YouTube, и Mac скачает его или запишет весь текст.",
+    "Новая страница «Мой Instagram»: обзор, ваши ролики с цифрами и советы Claude. Если подключено несколько аккаунтов, их можно менять.",
+    "Пробные рилсы: закиньте готовый ролик, программа сделает копии, обложки и описания и после вашего ОК выложит их сама, по одной.",
+    "Тренды: показываются все найденные ролики, а фильтруете вы сами: Нравятся, Скрытые, Анимация, Сценки, Реклама.",
+    "Сердечко и палец вниз на каждом ролике. Скрытый ролик больше не появится, похожие на него останутся.",
+    "Тренды ищутся на английском и немецком. Claude смотрит список, только когда вы его попросите.",
+    "Исправлено: один из поисков часто отказывал, и часть роликов пропадала."
   ],
   "de": [
-    "Trends: Die Suche nach Themen bringt wieder frische Clips. In der letzten Version fand sie für kurze Zeiträume fast nichts.",
-    "Trends: Deutsche, russische und andere Themen werden getrennt gesucht, und Sport und Nachrichten verdrängen den Rest nicht mehr.",
-    "Trends: Wenn nach Themen nichts gefunden wurde, sagt das Programm es.",
-    "Handy: Der leere Streifen unten ist weg, die Tasten sitzen jetzt am Rand des Bildschirms.",
-    "Chats mit Claude lassen sich löschen, und bevor ein Chat oder ein Projekt aus der Liste verschwindet, fragt das Programm nach."
+    "Neuer Tab „Link“ in der Fernbedienung am Handy: Link zu einem Clip von Instagram, Facebook oder YouTube einfügen, und der Mac lädt ihn oder schreibt den ganzen Text auf.",
+    "Neue Seite „Mein Instagram“: Überblick, deine Clips mit Zahlen und Tipps von Claude. Sind mehrere Konten verbunden, kannst du wechseln.",
+    "Test-Reels: Gib einen fertigen Clip hinein, das Programm macht Versionen, Titelbilder und Beschreibungen und veröffentlicht sie nach deinem OK nacheinander.",
+    "Trends: Alle gefundenen Clips werden gezeigt, und du filterst selbst: Gefällt mir, Ausgeblendet, Animation, Szenen, Werbung.",
+    "Herz und Daumen runter an jedem Clip. Ein ausgeblendeter Clip kommt nicht wieder, ähnliche bleiben.",
+    "Trends werden auf Englisch und Deutsch gesucht. Claude sieht die Liste nur an, wenn du darum bittest.",
+    "Behoben: Eine der Suchen wurde oft abgelehnt, dadurch fehlten Clips."
   ],
   "en": [
-    "Trends: looking by theme brings recent clips again. The last version found next to nothing for a short time.",
-    "Trends: German, Russian and other themes are looked up on their own, and sport and news no longer crowd out the rest.",
-    "Trends: when nothing was found by theme, the program says so.",
-    "Phone: the empty strip at the bottom is gone, the tabs now sit at the edge of the screen.",
-    "Chats with Claude can be deleted, and the program asks before a chat or a project leaves its list."
+    "A new Link tab on the phone remote: paste the link of an Instagram, Facebook or YouTube clip, and the Mac fetches it or writes down everything that is said.",
+    "A new page, My Instagram: an overview, your clips with their numbers, and advice from Claude. With several accounts connected you can switch between them.",
+    "Trial reels: put in a finished clip; the program makes versions, covers and descriptions and, once you agree, publishes them one after the other.",
+    "Trends: all clips found are shown, and you filter them yourself: Liked, Hidden, Animation, Skits, Ads.",
+    "A heart and a thumb down on every clip. A hidden clip does not come back; others like it stay.",
+    "Trends are looked up in English and German. Claude looks at the list only when you ask.",
+    "Fixed: one of the searches was often refused, and clips were missing for it."
   ]
 }
