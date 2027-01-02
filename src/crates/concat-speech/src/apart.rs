@@ -102,16 +102,28 @@ pub fn transcribe(
     program: &Path,
     dirs: &AppDirs,
     request: &TranscribeRequest,
-    mut progress: impl FnMut(JobStage),
+    progress: impl FnMut(JobStage),
 ) -> Option<Result<Vec<Segment>, Halt>> {
     CANCEL.store(false, Ordering::Relaxed);
+    transcribe_until(program, dirs, request, &CANCEL, progress)
+}
+
+/// As [`transcribe`], stopped by a flag of the caller's own and by nothing
+/// else: one that runs beside the captions is not stopped with them.
+pub fn transcribe_until(
+    program: &Path,
+    dirs: &AppDirs,
+    request: &TranscribeRequest,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(JobStage),
+) -> Option<Result<Vec<Segment>, Halt>> {
     let order = Order {
         config: dirs.config.clone(),
         data: dirs.data.clone(),
         request: request.clone(),
     };
     let heard =
-        concat_worker::run::<Transcribe>(program, &order, &Policy::once(), &CANCEL, |event| {
+        concat_worker::run::<Transcribe>(program, &order, &Policy::once(), cancel, |event| {
             if let Event::Progress(stage) = event {
                 progress(stage);
             }
