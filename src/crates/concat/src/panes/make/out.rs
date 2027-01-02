@@ -180,6 +180,11 @@ impl MakePane {
         let cancel = Arc::clone(&self.out.cancel);
         self.out.busy = 2;
         self.out.link.clear();
+        // From now on it may be out, whatever comes back.
+        if !self.steps.published.contains(&clip) {
+            self.steps.published.push(clip.clone());
+            self.save(studio);
+        }
         if start(move || {
             tell(MakeMsg::Published(instagram::publish(
                 &id, &clip, &caption, 0.0, &cancel,

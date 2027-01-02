@@ -37,6 +37,10 @@ pub struct Glimpse {
     /// When, in seconds since 1970; 0 when it is not known.
     pub at: u64,
     pub unread: bool,
+    /// How many of its clips are there, and of how many.
+    pub clips: (usize, usize),
+    /// A picture of it: of its first clip's hero, or whatever there is.
+    pub picture: PathBuf,
 }
 
 /// The first `most` letters of `text`, in one line without its marks.
@@ -68,6 +72,21 @@ impl Glimpse {
             mine: last.is_some_and(|said| said.mine),
             at: last.map_or(0, |said| said.at),
             unread: steps.unread,
+            clips: {
+                let clips = || {
+                    let clip = |card: &&Card| card.step == Step::Video as usize;
+                    steps.cards.iter().filter(clip)
+                };
+                let there = clips().filter(|card| !card.files.is_empty());
+                (there.count(), clips().count())
+            },
+            picture: steps
+                .cards
+                .iter()
+                .filter(|card| card.step == Step::People as usize)
+                .find_map(Card::file)
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 }
@@ -341,7 +360,7 @@ impl MakePane {
     }
 
     /// Puts the chat in `folder` on screen; a new one without.
-    fn show_talk(&mut self, folder: Option<PathBuf>, studio: &mut Studio) {
+    pub(super) fn show_talk(&mut self, folder: Option<PathBuf>, studio: &mut Studio) {
         if self.project.is_some() {
             return;
         }
@@ -472,7 +491,7 @@ impl MakePane {
     // ── skills for the chat ──
 
     /// A chat nothing was said in yet has no file to keep them in.
-    fn keep_skills(&mut self, studio: &mut Studio) {
+    pub(super) fn keep_skills(&mut self, studio: &mut Studio) {
         if !(self.free() && self.steps.chat.is_empty()) {
             self.save(studio);
         }

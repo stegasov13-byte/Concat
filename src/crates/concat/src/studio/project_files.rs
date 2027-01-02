@@ -453,6 +453,7 @@ impl Studio {
         self.art_stamp = None;
         self.proxied.clear();
         self.captions.running = false;
+        self.captions.rest.clear();
         self.captions.pace = Default::default();
         self.speech.running = false;
         self.speech.pace = Default::default();

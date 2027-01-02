@@ -41,6 +41,8 @@ const MOST_AT_ONCE: usize = 48;
 /// The longest order, and the longest recording of speech.
 const MOST_ORDER: u64 = 256 * 1024;
 const MOST_SPEECH: u64 = 24 * 1024 * 1024;
+/// The largest picture; the page makes them smaller than this.
+const MOST_PICTURE: u64 = 12 * 1024 * 1024;
 /// How many phones there can be.
 const MOST_PHONES: usize = 12;
 /// A phone heard of this lately is there now.
@@ -54,6 +56,9 @@ pub trait Desk: Send + Sync + 'static {
     fn act(&self, order: Value) -> Result<Value, String>;
     /// Writes down what is said in the recording at `file`.
     fn hear(&self, file: &Path) -> Result<String, String>;
+    /// Keeps the picture at `file`, a JPEG by its first bytes, and says what
+    /// an order calls it by.
+    fn photo(&self, file: &Path) -> Result<String, String>;
     /// The file behind a name the state gave; nothing for any other.
     fn file(&self, name: &str) -> Option<PathBuf>;
     /// A clip that is elsewhere, by a name the state gave: passed on as it
@@ -517,7 +522,16 @@ fn inside(shared: &Shared, path: &str, query: &str, get: bool, request: &mut Req
         return shared
             .desk
             .file(name)
-            .and_then(|file| file_of(&file, sent(request, "range")))
+            .and_then(|file| {
+                let mut answer = file_of(&file, sent(request, "range"))?;
+                // To be kept on the phone rather than looked at.
+                if query == "save"
+                    && let Some(header) = header("Content-Disposition", &kept_as(&file))
+                {
+                    answer.add_header(header);
+                }
+                Some(answer)
+            })
             .unwrap_or_else(|| refused(404, "gone"));
     }
     if get && let Some(name) = path.strip_prefix("/clip/") {
@@ -538,7 +552,29 @@ fn inside(shared: &Shared, path: &str, query: &str, get: bool, request: &mut Req
             Err(why) => refused(400, &why),
         };
     }
+    if !get && path == "/api/photo" {
+        return match photo(shared, request) {
+            Ok(name) => said(200, &json!({ "name": name })),
+            Err(why) => refused(400, &why),
+        };
+    }
     refused(404, "no")
+}
+
+/// What a file is called on the phone: its own name, its letters written as
+/// an address writes them.
+fn kept_as(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let name: String = name
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' => {
+                char::from(byte).to_string()
+            }
+            byte => format!("%{byte:02X}"),
+        })
+        .collect();
+    format!("attachment; filename*=UTF-8''{name}")
 }
 
 fn body(request: &mut Request) -> Result<Value, String> {
@@ -556,23 +592,47 @@ fn body(request: &mut Request) -> Result<Value, String> {
 
 /// Takes a recording in and has it written down.
 fn hear(shared: &Shared, request: &mut Request) -> Result<String, String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     // Its name tells the decoder nothing; the file's own head does.
+    take_in(request, "m4a", MOST_SPEECH, |file| shared.desk.hear(file))
+}
+
+/// Takes a picture in; what is none goes no further.
+fn photo(shared: &Shared, request: &mut Request) -> Result<String, String> {
+    take_in(request, "jpg", MOST_PICTURE, |file| {
+        let mut head = [0; 3];
+        std::fs::File::open(file)
+            .and_then(|mut file| file.read_exact(&mut head))
+            .map_err(|error| error.to_string())?;
+        if head != [0xff, 0xd8, 0xff] {
+            return Err("no picture".to_owned());
+        }
+        shared.desk.photo(file)
+    })
+}
+
+/// Has `work` done with what the phone sends, no longer than `most`, in a
+/// file of its own that is gone after it.
+fn take_in(
+    request: &mut Request,
+    extension: &str,
+    most: u64,
+    work: impl FnOnce(&Path) -> Result<String, String>,
+) -> Result<String, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
-        "tarvelo-phone-{}-{}.m4a",
+        "tarvelo-phone-{}-{}.{extension}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let taken = private(&path).and_then(|mut file| {
-        std::io::copy(&mut request.as_reader().take(MOST_SPEECH + 1), &mut file)
-    });
-    let heard = match taken {
-        Ok(length) if length > MOST_SPEECH => Err("too long".to_owned()),
-        Ok(_) => shared.desk.hear(&path),
+    let taken = private(&path)
+        .and_then(|mut file| std::io::copy(&mut request.as_reader().take(most + 1), &mut file));
+    let done = match taken {
+        Ok(length) if length > most => Err("too long".to_owned()),
+        Ok(_) => work(&path),
         Err(error) => Err(error.to_string()),
     };
     let _ = std::fs::remove_file(&path);
-    heard
+    done
 }
 
 /// The bytes `range` asks for of a file `length` long, first and last.
@@ -722,6 +782,11 @@ mod tests {
         fn hear(&self, file: &Path) -> Result<String, String> {
             std::fs::read_to_string(file).map_err(|error| error.to_string())
         }
+        fn photo(&self, file: &Path) -> Result<String, String> {
+            let length = std::fs::metadata(file).expect("a picture").len();
+            Ok(length.to_string())
+        }
+
         fn file(&self, name: &str) -> Option<PathBuf> {
             (name == "clip").then(|| self.0.clone())
         }
@@ -851,6 +916,46 @@ mod tests {
         assert_eq!(post(&remote, "/api/do", &key, r#"{"do":"bad"}"#).0, 400);
         let (status, text) = post(&remote, "/api/hear", &key, "Hallo");
         assert_eq!((status, text.contains("Hallo")), (200, true));
+    }
+
+    #[test]
+    fn a_picture_is_taken_and_nothing_else_is() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let remote = remote(folder.path());
+        let key = let_in(&remote);
+        let (status, text) = post(&remote, "/api/photo", &key, "<html>");
+        assert_eq!(status, 400, "{text}");
+        assert_eq!(post(&remote, "/api/photo", "wrong", "x").0, 401);
+        let mut stream = TcpStream::connect(("127.0.0.1", remote.port())).expect("connected");
+        write!(
+            stream,
+            "POST /api/photo HTTP/1.1\r\nHost: mac\r\nConnection: close\r\nX-Tarvelo: 1\r\n\
+             Cookie: tarvelo={key}\r\nContent-Length: 5\r\n\r\n"
+        )
+        .and_then(|()| stream.write_all(&[0xff, 0xd8, 0xff, 1, 2]))
+        .expect("sent");
+        let mut text = String::new();
+        stream.read_to_string(&mut text).expect("answered");
+        assert!(text.contains(r#"{"name":"5"}"#), "{text}");
+    }
+
+    #[test]
+    fn a_film_is_kept_under_its_own_name() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let remote = remote(folder.path());
+        let head = format!("Cookie: tarvelo={}\r\n", let_in(&remote));
+        let (status, text) = ask(&remote, "GET", "/file/clip?save", &head, "");
+        assert_eq!(status, 200);
+        assert!(
+            text.contains("attachment; filename*=UTF-8''clip.mp4"),
+            "{text}"
+        );
+        let (_, text) = ask(&remote, "GET", "/file/clip", &head, "");
+        assert!(!text.contains("attachment"), "{text}");
+        assert_eq!(
+            kept_as(Path::new("/a/Mein \"Film\" 1.mp4")),
+            "attachment; filename*=UTF-8''Mein%20%22Film%22%201.mp4"
+        );
     }
 
     #[test]

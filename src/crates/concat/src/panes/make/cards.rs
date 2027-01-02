@@ -774,6 +774,19 @@ impl MakePane {
         Ok(files)
     }
 
+    /// The files `card` goes out with. Without a word: another card is to be
+    /// made first, and it goes out after that.
+    pub(super) fn afar_files(&self, card: &Card) -> Result<Vec<(scene::Kind, PathBuf)>, String> {
+        match self.files_of(card) {
+            Ok(files) => Ok(files
+                .into_iter()
+                .map(|(reference, file)| (reference.kind, file))
+                .collect()),
+            Err(Held::Wait) => Err(String::new()),
+            Err(Held::Say(said)) => Err(said),
+        }
+    }
+
     fn account_of(&self) -> Result<String, Held> {
         self.account_used()
             .ok_or_else(|| Held::Say(t("make.chooseAccount")))
@@ -828,7 +841,7 @@ impl MakePane {
 
     /// The order for the picture of `card`, with what is chosen for
     /// pictures.
-    fn photo_order(&self, card: &Card, images: Vec<PathBuf>) -> Result<Order, String> {
+    pub(super) fn photo_order(&self, card: &Card, images: Vec<PathBuf>) -> Result<Order, String> {
         let model = self
             .photo
             .model
@@ -940,7 +953,7 @@ impl MakePane {
     }
 
     /// What the clip of `card` is made with.
-    fn clip_settings(&self, card: &Card) -> Result<Settings, String> {
+    pub(super) fn clip_settings(&self, card: &Card) -> Result<Settings, String> {
         let model = self
             .clip
             .model

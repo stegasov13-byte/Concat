@@ -4,7 +4,7 @@
 // Keeps the page itself, so that it can say that the Mac is not there. A
 // browser runs this over a protected address only. Nothing of the film is
 // kept.
-const HELD = 'tarvelo-1';
+const HELD = 'tarvelo-2';
 const PAGE = ['/', '/app.js', '/app.css', '/icon.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(HELD).then((held) => held.addAll(PAGE)).then(() => self.skipWaiting()));

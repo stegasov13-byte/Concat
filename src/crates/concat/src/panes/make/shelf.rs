@@ -171,7 +171,7 @@ impl MakePane {
     }
 
     /// Copies what the library has at `at` into the project.
-    fn take_kept(&mut self, at: usize, studio: &mut Studio) {
+    pub(super) fn take_kept(&mut self, at: usize, studio: &mut Studio) {
         let Some(kept) = self.on_shelf().get(at).cloned() else {
             return;
         };

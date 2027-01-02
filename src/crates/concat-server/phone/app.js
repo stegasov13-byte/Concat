@@ -14,8 +14,11 @@ const go = (name, data = {}) => `data-go="${name}" data-with="${esc(JSON.stringi
 const pic = (name) => (name ? `<img class="i" loading="lazy" alt="" src="/file/${esc(name)}">` : '<div class="ph"></div>');
 
 const KEY = 'tarvelo';
-const TABS = [['trends', 'Тренды', 'trend'], ['chat', 'Чат', 'chat'], ['queue', 'Очередь', 'queue'], ['videos', 'Видео', 'film']];
-const at = { tab: 'trends', kept: false, study: false };
+const TABS = [['trends', 'Тренды', 'trend'], ['films', 'Ролики', 'chat'], ['queue', 'Очередь', 'queue'], ['videos', 'Видео', 'film']];
+/// `room` is a film or a chat that is looked into, `want` the one that is
+/// still being opened on the Mac.
+const at = { tab: 'films', room: false, want: null, kept: false, study: false };
+const STEP = { story: 0, people: 1, board: 2, voice: 3, video: 4, montage: 5, publish: 6 };
 let state = null;
 let version = '';
 let lastHeard = null;
@@ -130,7 +133,9 @@ async function act(order, quiet) {
   try {
     const said = await call('/api/do', order);
     if (said.agree) {
-      const yes = await ask('Это платно', said.text, 'Согласен');
+      const yes = order.do === 'publish'
+        ? await ask('Выложить в Instagram?', `${said.text}\n\nВернуть будет нельзя, только удалить в Instagram.`, 'Выложить')
+        : await ask('Это платно', said.text, 'Согласен');
       return yes ? act({ ...order, agreed: said.agree }, quiet) : false;
     }
     version = '';
@@ -141,6 +146,24 @@ async function act(order, quiet) {
     if (!quiet) toast(error.status ? error.message : 'Mac не ответил. Проверьте, сделано ли это.', true);
     return false;
   }
+}
+
+/// What `order` is answered with, or nothing when it is refused.
+async function tell(order) {
+  try { return await call('/api/do', order); } catch (error) {
+    toast(error.status ? error.message : 'Mac не ответил.', true);
+    return null;
+  }
+}
+
+/// Everything anew, now.
+async function fresh() {
+  try {
+    const said = await call('/api/state?v=');
+    version = said.version;
+    state = said.state;
+    draw();
+  } catch { /* the next look will say so */ }
 }
 
 // ── pages over the page ──
@@ -228,34 +251,47 @@ function draw() {
   if (notice !== null && note.token !== notice && note.text) toast(note.text, note.bad);
   notice = note.token;
   if (at.study && !state.breakdown && !state.trends.reading) at.study = false;
+  arrive();
   drawHead();
   const main = $('main');
+  // Another step begins where it is meant to be read from.
+  const place = inRoom() ? `${state.project}/${state.chat.view}` : '';
+  const moved = place !== at.place;
+  at.place = place;
   const low = main.scrollHeight - main.scrollTop - main.clientHeight < 80;
-  const html = { trends: drawTrends, chat: drawChat, queue: drawQueue, videos: drawVideos }[at.tab]();
+  const html = { trends: drawTrends, films: drawFilms, queue: drawQueue, videos: drawVideos }[at.tab]();
   const changed = put(main, html);
-  if (at.tab === 'chat' && changed && (low || main.fresh)) main.scrollTop = main.scrollHeight;
+  // The cut and the publishing are at the top, a talk ends at the bottom.
+  const talk = inRoom() && (state.chat.view < STEP.montage || state.afar.talk || state.chat.thinking);
+  if (talk && changed && (low || moved || main.fresh)) main.scrollTop = main.scrollHeight;
+  else if (place && moved) main.scrollTop = 0;
   main.fresh = false;
-  const chat = at.tab === 'chat' && state.project;
+  const chat = inRoom();
   $('ask').hidden = !chat;
-  put($('steps-foot'), chat ? drawStepFoot() : '');
+  drawSent(chat);
+  put($('steps-foot'), chat && state.project ? drawStepFoot() : '');
   const toWatch = state.videos.filter((video) => !video.accepted).length;
-  const marks = { queue: state.queue.need ? '!' : '', videos: toWatch || '' };
+  const unread = [...state.afar.projects, ...state.afar.talks].filter((held) => held.unread).length;
+  const marks = { films: unread || '', queue: state.queue.need ? '!' : '', videos: toWatch || '' };
   put($('tabs'), TABS.map(([id, name, mark]) => `<button class="${at.tab === id ? 'on' : ''}" ${go('tab', { id })}>${ic(mark)}${name}${marks[id] ? `<i>${marks[id]}</i>` : ''}</button>`).join(''));
 }
 
 function drawHead() {
   const air = `<span class="on-air ${misses ? 'off' : ''}"><i></i>${misses ? 'нет связи' : 'Mac на связи'}</span>`;
   let html = '';
-  if (at.tab === 'chat') {
+  if (at.tab === 'films' && (at.room || at.want)) {
     const chat = state.chat;
-    html = `<div class="h"><div><b class="small">${esc(state.project || 'Чат')}</b><div class="m s">${state.project ? 'проект, открытый на Mac' : 'на Mac не открыт проект'}</div></div>${air}</div>`;
-    if (state.project) {
+    const step = chat.steps[chat.view];
+    const long = chat.view === STEP.montage && state.afar.montage ? `, ${clock(state.afar.montage.seconds)}` : '';
+    const title = at.want ? at.want.title : state.project || 'Чат с Claude';
+    html = `<div class="h"><button aria-label="Назад" ${go('leave-room')}>${ic('back')}</button><div><b class="small clamp" style="-webkit-line-clamp:1">${esc(title)}</b><div class="m s">${at.want ? 'открываю на Mac' : state.project ? `шаг «${esc(step.name)}»${long}` : 'любые вопросы, без ролика'}</div></div>${air}</div>`;
+    if (state.project && !at.want) {
       html += `<div class="chips">${chat.steps.map((step, i) => `<button class="${i === chat.view ? 'on' : ''} ${step.accepted ? 'past' : ''}" ${go('do', { do: 'view', step: i })}>${step.accepted ? ic('ok') : ''}${esc(step.name)}</button>`).join('')}</div>`;
     }
   } else if (at.tab === 'trends' && at.study) {
     html = `<div class="h"><button aria-label="Назад" ${go('leave-study')}>${ic('back')}</button><b class="small">Разбор ролика</b>${air}</div>`;
   } else {
-    html = `<div class="h"><b>${{ trends: 'Тренды', queue: 'Очередь', videos: 'Готовые видео' }[at.tab]}</b>${air}</div>`;
+    html = `<div class="h"><b>${{ films: 'Мои ролики', trends: 'Тренды', queue: 'Очередь', videos: 'Готовые видео' }[at.tab]}</b>${air}</div>`;
   }
   const held = $('head').querySelector('.chips');
   const left = held ? held.scrollLeft : null;
@@ -303,15 +339,101 @@ function drawStudy() {
     <button class="b r wide" ${go('film')}>Сделать свой ролик</button><div class="m s" style="text-align:center">Создаст новый проект на Mac</div>`;
 }
 
+// ── the films ──
+
+const inRoom = () => at.tab === 'films' && at.room && !at.want && Boolean(state.project || state.afar.talk);
+
+/// Looks whether what was to be opened is open.
+function arrive() {
+  const want = at.want;
+  if (want) {
+    const there = want.talk ? state.afar.talk
+      : want.name ? state.afar.projects.some((film) => film.open && film.name === want.name)
+      : state.project && state.project !== want.before;
+    if (there) { at.want = null; at.room = true; $('main').fresh = true; }
+    else if (Date.now() - want.since > 20000) { at.want = null; at.room = false; toast('Mac не открыл это. Посмотрите, что на его экране.', true); }
+  }
+  if (at.room && !at.want && !state.project && !state.afar.talk) at.room = false;
+}
+function wantOpen(want) {
+  at.tab = 'films';
+  at.room = true;
+  at.want = { ...want, since: Date.now() };
+  $('main').scrollTop = 0;
+  draw();
+}
+
+function drawFilms() {
+  if (at.want) return '<div class="k"><div>Mac открывает. Это несколько секунд.</div><div class="pb"><i></i></div></div>';
+  if (at.room) return drawChat();
+  const { projects, talks } = state.afar;
+  let html = `<button class="b r wide" ${go('new')}>${ic('plus')}Новый ролик</button>`;
+  html += building();
+  html += projects.map((film) => {
+    const parts = film.clips ? `${film.step}. Готово ${film.ready} из ${film.clips} блоков` : film.last ? `${film.mine ? 'Вы: ' : ''}${film.last}` : film.step || '';
+    return `<button class="k film" ${go('open', { name: film.name, title: film.title, open: film.open })}>${film.picture ? pic(film.picture) : `<div class="ph">${ic('film')}</div>`}<div class="grow"><div class="row"><span class="t grow one">${esc(film.title)}</span><span class="m s">${esc(film.time)}</span></div>
+      <div class="s clamp ${film.writing ? 'l' : 'm'}" style="margin-top:3px">${film.writing ? 'Claude пишет…' : esc(parts)}</div>${film.unread ? '<div class="s l">новый ответ</div>' : film.open ? '<div class="s g">открыт на Mac</div>' : ''}</div></button>`;
+  }).join('');
+  if (!projects.length) html += '<div class="k m">Роликов ещё нет. Нажмите «Новый ролик» и расскажите идею.</div>';
+  html += `<button class="k film" ${go('talk', { fresh: true })}>${ic('chat')}<div class="grow"><div class="t">Чат с Claude</div><div class="m s">новый вопрос, без ролика</div></div></button>`;
+  html += talks.map((talk) => `<button class="k film" ${go('talk', { name: talk.name })}><div class="grow"><div class="row"><span class="grow one">${esc(talk.title)}</span><span class="m s">${esc(talk.time)}</span></div><div class="s one ${talk.writing || talk.unread ? 'l' : 'm'}">${talk.writing ? 'Claude пишет…' : esc(talk.last)}</div></div></button>`).join('');
+  return html;
+}
+
+/// The film that is being put together, wherever one looks.
+function building() {
+  const made = state.afar.export;
+  if (made.phase !== 1) return '';
+  return `<div class="k"><div class="t">Собираю ${made.other ? 'другой ролик' : 'ролик'}, ${made.percent} %</div><div class="pb real"><i style="width:${made.percent}%"></i></div>
+    <div class="m s">Телефон можно убрать. Mac доделает сам, результат появится во вкладке «Видео».</div><button class="b low wide" ${go('stop-build')}>Остановить</button></div>`;
+}
+
+function drawMontage() {
+  const cut = state.afar.montage;
+  if (!cut) return '';
+  const made = state.afar.export;
+  const busy = cut.hearing || made.phase === 1;
+  let html = building();
+  if (!cut.clips.length) return `${html}<div class="k">На монтаже пока пусто. Готовые блоки встают сюда сами, как только они сделаны.</div>`;
+  const tap = (id, how, mark, word, off) => `<button class="tap" aria-label="${word}" ${off || busy ? 'disabled' : ''} ${go('clip', { id, how })}>${ic(mark)}</button>`;
+  html += cut.clips.map((clip, i) => `<div class="k cut"><button class="shot" aria-label="Смотреть" ${go('watch-file', { file: clip.file, name: clip.name })}>${clip.picture ? pic(clip.picture) : `<video class="i" muted playsinline preload="metadata" src="/file/${esc(clip.file)}#t=0.5"></video>`}</button>
+    <div class="grow"><div class="t clamp">${esc(clip.name)}</div><div class="m s">${Math.round(clip.seconds)} с</div></div>${tap(clip.id, 'up', 'up', 'Раньше', !i || !cut.row)}${tap(clip.id, 'down', 'dn', 'Позже', i === cut.clips.length - 1 || !cut.row)}${tap(clip.id, 'remove', 'x', 'Убрать', !cut.row)}</div>`).join('');
+  if (!cut.row) html += '<div class="m s">Куски лежат друг на друге, поэтому порядок меняется на Mac или словами через Claude.</div>';
+  html += `<div class="k"><div class="row"><span class="t grow">Субтитры</span><button class="switch ${cut.captions || cut.hearing ? 'on' : ''}" role="switch" aria-checked="${Boolean(cut.captions)}" aria-label="Субтитры" ${busy ? 'disabled' : ''} ${go('captions', { on: !cut.captions })}></button></div>
+    ${cut.hearing ? `<div class="s l">Mac слушает речь${cut.left ? `, ещё кусков: ${cut.left}` : ''}</div><div class="pb"><i></i></div><button class="b low wide" ${go('do', { do: 'captions', how: 'stop' })}>Остановить</button>` : cut.trouble ? `<div class="s w">${esc(cut.trouble)}</div>` : ''}
+    <button class="row" style="width:100%" ${busy ? 'disabled' : ''} ${go('styles')}><span class="m">Стиль</span><b style="margin-left:auto;font-size:15.5px">${esc(cut.style || 'выбрать')}</b>${ic('dn')}</button></div>
+    <div class="row"><div class="m s grow">Точнее скажите Claude: «обрежь 2 секунды в начале второго блока».</div><button class="b low fit" ${busy ? 'disabled' : ''} ${go('undo')}>${ic('undo')}Отменить</button></div>
+    ${made.phase === 3 ? `<div class="k s w">Сборка не вышла: ${esc(made.why)}</div>` : ''}
+    <button class="b r wide" ${busy ? 'disabled' : ''} ${go('build')}>Собрать ролик</button>`;
+  const film = state.afar.films[0];
+  if (film) html += `<button class="b wide" ${go('watch-film', { file: film.file })}>Смотреть последний готовый</button>`;
+  return html;
+}
+
+function drawPublish() {
+  const { films, out } = state.afar;
+  const film = films.find((held) => held.file === at.film) || films[0];
+  let html = building();
+  if (!film) return `${html}<div class="k"><div>Сначала соберите ролик. Это кнопка «Собрать ролик» на шаге «Монтаж».</div><button class="b r wide" ${go('do', { do: 'view', step: STEP.montage })}>К монтажу</button></div>`;
+  html += `<div class="k row" style="align-items:flex-start"><button style="flex:none" aria-label="Смотреть" ${go('watch-film', { file: film.file })}><video class="i" style="width:96px;height:134px" muted playsinline preload="metadata" src="/file/${esc(film.file)}#t=0.5"></video></button>
+    <div class="grow" style="margin:0"><div class="t">${esc(film.name)}</div><div class="m s">Аккаунт: ${esc(out.account || 'ещё не проверен')}</div>${film.published ? '<div class="s w">Этот ролик уже отправляли</div>' : ''}${out.link ? `<a class="s l" target="_blank" rel="noreferrer" href="${esc(/^https:/.test(out.link) ? out.link : '#')}">Открыть выложенный</a>` : ''}
+    ${films.length > 1 ? `<button class="b low fit" style="margin-top:8px" ${go('pick-film')}>Другой ролик</button>` : ''}</div></div>
+    <div class="k"><div class="row"><span class="t grow">Описание</span><button class="l s" ${state.chat.thinking ? 'disabled' : ''} ${go('do', { do: 'caption-write' })}>Написать с Claude</button></div>
+    <button style="text-align:left;width:100%" class="pre s ${out.caption ? '' : 'm'}" ${go('caption')}>${esc(out.caption || 'Нажмите, чтобы написать')}</button></div>`;
+  if (out.busy) return `${html}<div class="k"><div>${out.busy === 1 ? 'Узнаю ваш аккаунт…' : 'Отправляю в Instagram…'}</div><div class="pb"><i></i></div></div>`;
+  return html + (out.account
+    ? `<button class="b r wide" ${go('do', { do: 'publish', file: film.file })}>Выложить в Instagram</button><div class="m s" style="text-align:center">Перед отправкой спрошу ещё раз</div>`
+    : `<button class="b r wide" ${go('do', { do: 'read-account' })}>Проверить аккаунт</button><div class="m s" style="text-align:center">Только посмотрит, куда выкладывать. Ничего не отправит.</div>`);
+}
+
 const CARD = ['ждёт вас', 'делается', 'готово', 'не вышло'];
 function drawChat() {
   const chat = state.chat;
-  if (!state.project) return '<div class="k">Откройте проект на Mac или сделайте новый из разбора тренда. Тогда здесь будет тот же чат, что в программе.</div>';
-  let html = '';
+  let html = state.project ? { [STEP.montage]: drawMontage, [STEP.publish]: drawPublish }[chat.view]?.() || '' : '';
   if (chat.signedOut) html += '<div class="need"><div class="row w"><span class="t">Нужны вы на Mac</span></div><div>Claude просит войти в аккаунт. Это делается только на Mac: Настройки, Аккаунты.</div></div>';
-  if (chat.skills && chat.skills.length) html += `<div class="m s">Скиллы в этом чате: ${esc(chat.skills.join(', '))}</div>`;
+  html += `<button class="pick" ${go('skills')}><span>Скиллы</span><b class="one">${esc(chat.skills?.length ? chat.skills.join(', ') : 'не выбраны')}</b>${ic('dn')}</button>`;
   if (chat.sheet) html += `<details class="k"><summary class="t">Что уже готово в этом шаге</summary><div class="pre s">${esc(chat.sheet)}</div></details>`;
-  if (!chat.said.length) html += '<div class="k m">На этом шаге разговора ещё не было. Напишите Claude, что нужно.</div>';
+  if (!chat.said.length) html += '<div class="k m">Разговора ещё не было. Напишите или скажите Claude, что нужно.</div>';
   html += chat.said.map(drawSaid).join('');
   html += chat.cards.map((card) => drawCard(card, chat)).join('');
   if (chat.thinking) html += `<div class="say"><div class="who">Claude</div>${chat.live ? `<div class="pre">${esc(chat.live)}</div>` : ''}<div class="m s">${esc(chat.doing || 'Думает…')}</div><div class="row" style="margin-top:8px"><button class="b low fit" ${go('do', { do: 'stop-asking' })}>Остановить</button></div></div>`;
@@ -354,22 +476,29 @@ function drawChange(said, change) {
 
 function drawCard(card, chat) {
   const open = card.state === 0 || card.state === 3;
-  const voice = chat.view === 3;
+  const voice = chat.view === STEP.voice;
+  const picture = chat.view === STEP.people || chat.view === STEP.publish;
   return `<div class="k"><div class="row"><span class="t grow">${esc(card.name)}</span><span class="s ${['m', 'l', 'g', 'w'][card.state]}">${card.seconds ? `${card.seconds} с, ` : ''}${card.taken ? 'принято' : CARD[card.state]}</span></div>
     ${card.why ? `<div class="s w">${esc(card.why)}</div>` : ''}
     <div class="s clamp" style="-webkit-line-clamp:4">${esc(card.text)}</div>
-    ${card.files.length && chat.view !== 4 && !voice ? `<div class="pics">${card.files.map((file, i) => `<button class="${i === card.chosen ? 'on' : ''}" aria-label="Картинка ${i + 1}" ${go('do', { do: 'picture', id: card.id, index: i })}><img alt="" loading="lazy" src="/file/${esc(file)}"></button>`).join('')}</div>` : ''}
+    ${voice ? `<button class="row s" style="width:100%" ${go('voices', { id: card.id })}><span class="m">Голос</span><b style="margin-left:auto">${esc(card.voice || 'выбрать')}</b>${ic('dn')}</button>` : ''}
+    ${card.files.length && chat.view !== STEP.video && !voice ? `<div class="pics">${card.files.map((file, i) => `<button class="${i === card.chosen ? 'on' : ''}" aria-label="Картинка ${i + 1}" ${go('do', { do: 'picture', id: card.id, index: i })}><img alt="" loading="lazy" src="/file/${esc(file)}"></button>`).join('')}</div>` : ''}
     ${card.files.length && voice ? `<audio controls preload="none" style="width:100%" src="/file/${esc(card.files[card.chosen] || card.files[0])}"></audio>` : ''}
     ${open ? `<div class="s ${card.cost ? 'w' : 'm'}">${card.cost ? `Платно: ${esc(card.cost)}. Перед отправкой спрошу ещё раз.` : 'Бесплатно'}</div>
-      <div class="row"><button class="b low" ${go('edit', { id: card.id })}>Изменить</button><button class="b r low" ${go('do', { do: 'approve', id: card.id })}>${voice ? 'Озвучить' : 'Сгенерировать'}</button></div>`
-    : card.state === 1 ? '<div class="pb"><i></i></div>' : card.taken || !card.files.length ? '' : `<button class="b r low wide" ${go('do', { do: 'keep', id: card.id, file: card.files[card.chosen] })}>Принять</button>`}</div>`;
+      <div class="row"><button class="b low" ${go('edit', { id: card.id })}>Изменить</button><button class="b r low" ${go('launch', { id: card.id })}>${voice ? 'Озвучить' : 'Сгенерировать'}</button></div>${picture ? own(card) : ''}`
+    : card.state === 1 ? `<div class="pb"><i></i></div><button class="b low wide" ${go('do', { do: 'cancel', id: card.id })}>Отменить</button>`
+    : !card.files.length ? '' : card.taken ? `<div class="row"><span class="g grow s">Принято</span><button class="b low fit" ${go('do', { do: 'unkeep', id: card.id })}>Вернуть на проверку</button></div>`
+    : `${chat.view === STEP.video ? `<button class="b low wide" ${go('watch-video', { id: card.id })}>Смотреть</button>` : ''}<div class="row"><button class="b low" ${go('redo', { id: card.id })}>Переделать</button><button class="b r low" ${go('do', { do: 'keep', id: card.id, file: card.files[card.chosen] })}>Принять</button></div>${picture ? own(card, true) : ''}`}</div>`;
 }
+
+/// A picture of one's own, or one that is kept for every film.
+const own = (card, there) => `<div class="row"><button class="b low" ${go('own', { id: card.id })}>${ic('cam')}Своё фото</button><button class="b low" ${go('library', { id: card.id })}>Из библиотеки</button></div>${there ? `<div class="row"><button class="b low tight" ${go('anew', { id: card.id })}>Ещё вариант</button><button class="b low tight" ${go('do', { do: 'shelve', id: card.id })}>В библиотеку</button></div>` : ''}`;
 
 function drawStepFoot() {
   const chat = state.chat;
   let html = '';
   if (chat.hasCards) {
-    html += `<div class="row" style="margin-bottom:8px"><button class="b low" ${chat.thinking ? 'disabled' : ''} ${go('prepare')}>${chat.cards.length ? 'Подготовить заново' : 'Подготовить карточки'}</button>${chat.open > 1 ? `<button class="b low" ${go('do', { do: 'approve-all' })}>Запустить все ${chat.open}</button>` : ''}<button class="b low fit" aria-label="Чем делать" ${go('with')}>Чем делать</button></div>`;
+    html += `<div class="row" style="margin-bottom:8px"><button class="b low" ${chat.thinking ? 'disabled' : ''} ${go('prepare')}>${chat.cards.length ? 'Подготовить заново' : 'Подготовить карточки'}</button>${chat.open > 1 ? `<button class="b low" ${go('launch')}>Запустить все ${chat.open}</button>` : ''}<button class="b low fit" aria-label="Чем делать" ${go('with')}>Чем делать</button></div>`;
   }
   if (chat.over) return html;
   const accept = chat.view === chat.current;
@@ -406,13 +535,15 @@ function drawQueue() {
 }
 
 function drawVideos() {
-  if (!state.project) return '<div class="k">На Mac не открыт проект. Здесь видны видео открытого проекта.</div>';
+  if (!state.project) return `<div class="k"><div>Здесь видео открытого ролика. Сначала откройте его.</div><button class="b r wide" ${go('tab', { id: 'films' })}>Мои ролики</button></div>`;
+  const films = state.afar.films;
   const fresh = state.videos.filter((video) => !video.accepted);
   const kept = state.videos.filter((video) => video.accepted);
   const shown = at.kept ? kept : fresh;
-  return `<div class="seg"><button class="${at.kept ? '' : 'on'}" ${go('kept', { on: false })}>Проверить ${fresh.length}</button><button class="${at.kept ? 'on' : ''}" ${go('kept', { on: true })}>Принятые ${kept.length}</button></div>
+  return `${building()}${films.length ? `<div class="t">Готовый ролик</div><div class="grid">${films.map((film) => `<button ${go('watch-film', { file: film.file })}><video class="i" muted playsinline preload="metadata" src="/file/${esc(film.file)}#t=0.5"></video><div class="t clamp" style="margin-top:7px">${esc(film.name)}</div><div class="s ${film.published ? 'g' : 'l'}">${film.published ? 'отправлен' : 'можно выложить'}</div></button>`).join('')}</div><div class="t">Блоки</div>` : ''}
+    <div class="seg"><button class="${at.kept ? '' : 'on'}" ${go('kept', { on: false })}>Проверить ${fresh.length}</button><button class="${at.kept ? 'on' : ''}" ${go('kept', { on: true })}>Принятые ${kept.length}</button></div>
     ${shown.length ? `<div class="grid">${shown.map((video) => `<button ${go('watch-video', { id: video.id })}><video class="i" muted playsinline preload="metadata" src="/file/${esc(video.file)}#t=0.5"></video><div class="t" style="margin-top:7px">${esc(video.name)}</div><div class="s ${video.accepted ? 'g' : 'l'}">${video.seconds ? `${video.seconds} с, ` : ''}${video.accepted ? 'принято' : 'новое'}</div></button>`).join('')}</div>` : `<div class="k m">${at.kept ? 'Принятых видео ещё нет.' : 'Новых видео нет.'}</div>`}
-    <div class="m s">Проект «${esc(state.project)}»</div>`;
+    <div class="m s">Ролик «${esc(state.project)}»</div>`;
 }
 
 // ── the player ──
@@ -427,18 +558,20 @@ function play({ source, pill, low, page }) {
   const video = over.querySelector('video');
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   $('mid').addEventListener('click', toggle);
-  const show = () => { $('big').style.visibility = video.paused ? 'visible' : 'hidden'; };
+  const show = () => { if (video.isConnected) $('big').style.visibility = video.paused ? 'visible' : 'hidden'; };
   let held = false;
   video.addEventListener('play', show);
   video.addEventListener('pause', show);
-  video.addEventListener('loadedmetadata', () => { $('all').textContent = clock(video.duration); });
+  video.addEventListener('loadedmetadata', () => { if (!video.isConnected) return; $('all').textContent = clock(video.duration); });
   video.addEventListener('timeupdate', () => {
+    if (!video.isConnected) return;
     $('now').textContent = clock(video.currentTime);
     if (!held && video.duration) $('seek').value = (video.currentTime / video.duration) * 1000;
   });
   $('seek').addEventListener('input', () => { held = true; if (video.duration) video.currentTime = ($('seek').value / 1000) * video.duration; });
   $('seek').addEventListener('change', () => { held = false; });
   video.addEventListener('error', () => {
+    if (!video.isConnected) return;
     $('mid').innerHTML = `<div class="k" style="max-width:300px;z-index:1">Ролик не открывается. ${page ? `Его адрес действует недолго.<a class="b r" style="text-decoration:none" target="_blank" rel="noreferrer" href="${esc(page)}">Открыть в Instagram</a>` : 'Возможно, файла уже нет на Mac.'}</div>`;
   });
   toggle();
@@ -469,9 +602,162 @@ function watchVideo(id) {
   play({
     source: `/file/${video.file}`, pill: `${video.name}${video.seconds ? `, ${video.seconds} с` : ''}`,
     low: video.accepted
-      ? `<div class="row"><span class="g grow">Принято</span><button class="b" ${go('unkeep', { id })}>Вернуть на проверку</button></div>`
-      : `<div class="row"><button class="b" ${go('redo', { id })}>Переделать</button><button class="b r" ${go('keep', { id })}>${ic('ok')}Принять</button></div>`,
+      ? `<div class="row">${save(video.file)}<button class="b" ${go('unkeep', { id })}>Вернуть на проверку</button></div>`
+      : `<div class="row"><button class="b" ${go('redo', { id })}>Переделать</button><button class="b r" ${go('keep', { id })}>${ic('ok')}Принять</button></div><div class="row">${save(video.file)}</div>`,
   });
+}
+
+/// To the phone itself, under its own name.
+const save = (file) => `<a class="b" download href="/file/${esc(file)}?save">${ic('save')}В телефон</a>`;
+function watchFilm(file) {
+  const film = state.afar.films.find((held) => held.file === file);
+  if (!film) return;
+  play({
+    source: `/file/${film.file}`, pill: 'готовый ролик',
+    low: `<div class="t">${esc(film.name)}</div><div class="row">${save(film.file)}<button class="b" ${go('to-step', { step: STEP.montage })}>Переделать</button></div>
+      <button class="b r wide" ${go('to-step', { step: STEP.publish, file: film.file })}>Дальше: публикация</button>`,
+  });
+}
+
+// ── pictures from the phone ──
+
+/// Lets the person choose pictures, and sends them to the Mac; each comes
+/// back with the name it has there.
+function photos(many) {
+  return new Promise((answer) => {
+    const input = $('file');
+    input.multiple = many;
+    input.value = '';
+    input.onchange = async () => {
+      const done = [];
+      const chosen = [...input.files].slice(0, 9);
+      if (chosen.length) toast('Отправляю фото на Mac…');
+      for (const file of chosen) {
+        try {
+          const { thumb, body } = await smaller(file);
+          done.push({ thumb, name: (await call('/api/photo', body, true)).name });
+        } catch (error) { toast(error.status ? error.message : 'Фото не отправилось.', true); }
+      }
+      if (done.length === chosen.length) $('toast').hidden = true;
+      answer(done);
+    };
+    input.click();
+  });
+}
+/// The picture as the Mac wants it: upright, a JPEG, no larger than needed.
+async function smaller(file) {
+  const text = await new Promise((yes, no) => {
+    const reader = new FileReader();
+    reader.onload = () => yes(reader.result);
+    reader.onerror = no;
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  await new Promise((yes, no) => { image.onload = yes; image.onerror = no; image.src = text; });
+  const drawn = (side) => {
+    const less = Math.min(1, side / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(image.naturalWidth * less);
+    canvas.height = Math.round(image.naturalHeight * less);
+    const pen = canvas.getContext('2d');
+    // What is see-through would be black.
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  };
+  const body = await new Promise((yes, no) => drawn(2400).toBlob((blob) => (blob ? yes(blob) : no(new Error('no picture'))), 'image/jpeg', 0.92));
+  return { thumb: drawn(240).toDataURL('image/jpeg', 0.8), body };
+}
+const thumbs = (held, from) => held.map((one, i) => `<div class="one-pic"><img alt="" src="${one.thumb}"><button type="button" aria-label="Убрать фото" ${go('drop', { from, i })}>${ic('x')}</button></div>`).join('');
+
+/// Pictures that go with the next words in the chat.
+let sent = [];
+function drawSent(chat) {
+  $('with-it').hidden = !chat || !sent.length;
+  put($('with-it'), sent.length ? `<div class="thumbs">${thumbs(sent, 'sent')}</div>` : '');
+}
+
+// ── a new film ──
+
+const form = { idea: '', photos: [], ratio: 0, network: null, skills: null };
+function drawForm() {
+  const box = $('form');
+  if ($('idea')) form.idea = $('idea').value;
+  const { ratios } = state.afar;
+  box.innerHTML = `<div class="top"><button aria-label="Закрыть" ${go('leave-form')}>${ic('x')}</button><b>Новый ролик</b></div><div class="mid">
+    <div class="idea"><textarea id="idea" aria-label="О чём ролик" placeholder="О чём ролик? Напишите или скажите голосом.">${esc(form.idea)}</textarea><button class="round" aria-label="Сказать голосом" ${go('voice')} data-into="idea">${ic('mic')}</button></div>
+    <div class="thumbs">${thumbs(form.photos, 'form')}<button class="add" aria-label="Добавить фото" ${go('form-photo')}>${ic('cam')}</button>${form.photos.length ? '' : '<span class="m s">фото из телефона</span>'}</div>
+    <div><div class="m s" style="margin-bottom:6px">Формат</div><div class="seg">${ratios.slice(0, 3).map((ratio, i) => `<button class="${i === form.ratio ? 'on' : ''}" ${go('form-ratio', { i })}>${esc(ratio)}</button>`).join('')}</div></div>
+    <button class="pick" ${go('form-network')}><span>Сеть для видео</span><b>${esc(form.network === null ? 'выбрать позже' : state.chat.networks[form.network])}</b>${ic('dn')}</button>
+    <button class="pick" ${go('form-skills')}><span>Скиллы</span><b>${esc(form.skills?.length ? form.skills.join(', ') : 'не выбраны')}</b>${ic('dn')}</button>
+    </div><div class="end"><button class="b r wide" ${go('create')}>Создать</button><div class="m s" style="margin-top:8px">Claude начнёт с сюжета. Генерации пока нет.</div></div>`;
+  box.hidden = false;
+}
+
+// ── sheets ──
+
+const titled = (title) => `<div class="row"><b class="grow">${title}</b><button aria-label="Закрыть" ${go('close')}>${ic('x')}</button></div>`;
+const option = (name, on, act, note) => `<button class="opt ${on ? 'on' : ''}" ${act}><span><span>${esc(name)}</span>${note ? `<div class="m s">${esc(note)}</div>` : ''}</span>${ic('ok')}</button>`;
+const PAY = ['Бесплатно', 'Платно', 'Где как'];
+
+/// What the step is made with.
+function withSheet() {
+  const chat = state.chat;
+  const afar = state.afar;
+  const films = chat.view === STEP.video;
+  const row = (title, value, list) => `<button class="pick" ${go('with-list', { list })}><span>${title}</span><b>${esc(value || 'выбрать')}</b>${ic('dn')}</button>`;
+  const seg = (title, names, on, what) => `<div><div class="m s" style="margin-bottom:6px">${title}</div><div class="seg">${names.map((name, value) => `<button class="${value === on ? 'on' : ''}" ${go('set', { what, value })}>${esc(name)}</button>`).join('')}</div></div>`;
+  const mode = films ? afar.mode : afar.photoMode;
+  const limit = films ? afar.limit : afar.photoLimit;
+  let html = titled(films ? 'Чем делать видео' : 'Чем делать картинки');
+  html += films ? row('Сеть', chat.networks[chat.network], 'network') : chat.flow ? '<div class="k">Картинки сейчас делаются во Flow. Это меняют на Mac.</div>' : row('Сеть', chat.photos[chat.photo], 'photo');
+  if (films || !chat.flow) {
+    html += row('Аккаунт', chat.accounts[chat.account], 'account');
+    html += seg('Оплата', PAY, mode, films ? 'mode' : 'photo-mode');
+    if (mode === 2) html += '<div class="m s">Бесплатно, где сайт это даёт, иначе платно, но не дороже предела.</div>';
+    if (mode) html += `<label class="row"><span class="m">Не больше кредитов за ${films ? 'блок' : 'картинку'}</span><input class="num" id="limit" inputmode="numeric" value="${limit || ''}" placeholder="0" data-what="${films ? 'limit' : 'photo-limit'}"></label>`;
+    html += films ? seg('Качество', afar.sizes.map((size) => size.toLowerCase()), afar.size, 'size') + seg('Формат', afar.ratios.slice(0, 3), afar.ratio, 'ratio') : seg('Сколько вариантов', [1, 2, 3, 4], afar.photoCount - 1, 'photo-count');
+  }
+  sheet(`${html}<button class="b r wide" ${go('with-done')}>Готово</button>`);
+}
+/// The limit that was typed is kept; false when the Mac did not take it.
+async function keepLimit() {
+  const box = $('limit');
+  if (!box) return true;
+  const value = Number(box.value.replace(/\D/g, '') || 0);
+  const held = box.dataset.what === 'limit' ? state.afar.limit : state.afar.photoLimit;
+  return value === held || Boolean(await tell({ do: 'set', what: box.dataset.what, value }));
+}
+
+/// What goes out, with what, and for how much, before it does.
+async function launchSheet(id) {
+  const plan = await tell(id === undefined ? { do: 'launch' } : { do: 'launch', id });
+  if (!plan) return;
+  const count = plan.rows.length;
+  const line = (name, value, tone = '') => (value ? `<div class="kv ${tone}"><span>${name}</span><b>${esc(value)}</b></div>` : '');
+  const have = (what) => {
+    const with_ = plan.rows.filter((row) => row[what] > 0).length;
+    return [with_ === count ? (count === 1 ? 'есть' : `у всех ${count}`) : with_ ? `у ${with_} из ${count}` : 'нет', with_ === count ? 'g' : 'w'];
+  };
+  const voice = state.chat.view === STEP.voice;
+  const waits = plan.rows.filter((row) => row.waits).length;
+  let html = line(count === 1 ? 'Что' : plan.films ? 'Блоков' : voice ? 'Реплик' : 'Картинок', count > 1 ? `${count}, по одному` : plan.rows[0].name);
+  html += line(voice ? '' : 'Сеть', [plan.model, plan.size?.toLowerCase()].filter(Boolean).join(', '));
+  if (!voice) html += line('Аккаунт', plan.account);
+  if (plan.films) html += line('Озвучка приложена', ...have('sounds')) + line('Фото героев', ...have('pictures')) + line('Длина', plan.rows.map((row) => `${row.seconds} с`).join(', '));
+  html += line('Цена', plan.free ? 'бесплатно' : plan.most ? `до ${plan.most} кредитов` : plan.agreed.split('\n').join(', '), plan.free ? '' : 'w');
+  sheet(`<b>${voice ? 'Запустить озвучку?' : 'Запустить генерацию?'}</b><div class="k">${html}</div>
+    ${waits ? `<div class="m s">${waits === 1 ? 'Одна карточка ждёт' : `Ждут другую карточку: ${waits}.`} Mac отправит их сам, когда та будет готова.</div>` : ''}
+    ${plan.troubles.length ? `<div class="need"><div class="t w">Сначала нужно</div>${plan.troubles.map((why) => `<div>${esc(why)}</div>`).join('')}${voice ? '' : `<button class="b wide" ${go('with')}>Чем делать</button>`}</div>` : ''}
+    <div class="row"><button class="b" ${go('close')}>Отмена</button><button class="b r" ${plan.troubles.length ? 'disabled' : ''} ${go('send', { id, agreed: plan.agreed })}>Запустить</button></div>`);
+}
+
+async function skillsSheet(chosen, pick) {
+  const said = await tell({ do: 'skills' });
+  if (!said) return;
+  const held = chosen || said.skills.filter((skill) => skill.chosen).map((skill) => skill.name);
+  sheet(`${titled('Скиллы')}<div class="m s">Можно несколько. Claude будет работать по ним.</div><div>${said.skills.map((skill) => option(skill.name, held.includes(skill.name), go(pick, { name: skill.name }), skill.note)).join('') || '<div class="m">На Mac скиллов ещё нет.</div>'}</div><button class="b r wide" ${go('close')}>Готово</button>`);
 }
 
 // ── the voice ──
@@ -546,10 +832,108 @@ function searchSheet(top, span) {
     <button class="b r wide" ${go('price', { top, span })}>Дальше</button>`);
 }
 
+/// A film from the phone: what its buttons do.
+const AFAR = {
+  new: () => { form.skills ??= []; drawForm(); },
+  'leave-form': () => { form.idea = $('idea').value; $('form').hidden = true; $('form').innerHTML = ''; },
+  'form-ratio': ({ i }) => { form.ratio = i; drawForm(); },
+  'form-photo': async () => { form.photos.push(...await photos(true)); form.photos.splice(9); if (!$('form').hidden) drawForm(); },
+  'form-network': () => sheet(`${titled('Сеть для видео')}<div>${state.chat.networks.map((name, i) => option(name, form.network === i, go('form-net', { i }))).join('')}</div>`),
+  'form-net': ({ i }) => { form.network = form.network === i ? null : i; shut(); drawForm(); },
+  'form-skills': () => skillsSheet(form.skills, 'form-skill'),
+  'form-skill': async ({ name }, button) => {
+    form.skills = form.skills.includes(name) ? form.skills.filter((held) => held !== name) : [...form.skills, name];
+    button.classList.toggle('on');
+    drawForm();
+  },
+  drop: ({ from, i }) => { if (from === 'sent') { sent.splice(i, 1); draw(); } else { form.photos.splice(i, 1); drawForm(); } },
+  create: async () => {
+    const idea = $('idea').value.trim();
+    if (!idea) { toast('Напишите или скажите, о чём ролик.', true); return; }
+    const before = state.project;
+    const order = { do: 'new', idea, photos: form.photos.map((one) => one.name), ratio: form.ratio, network: form.network, skills: form.skills };
+    if (!(await act(order))) return;
+    $('form').hidden = true;
+    $('form').innerHTML = '';
+    Object.assign(form, { idea: '', photos: [] });
+    wantOpen({ title: 'Новый ролик', before });
+  },
+  open: async ({ name, title, open }) => {
+    if (open) { at.room = true; $('main').fresh = true; draw(); return; }
+    if (await act({ do: 'open', name })) wantOpen({ name, title });
+  },
+  talk: async ({ name }) => { if (await act(name ? { do: 'talk', name } : { do: 'talk' })) wantOpen({ talk: true, title: 'Чат с Claude' }); },
+  'leave-room': () => { at.room = false; at.want = null; $('main').scrollTop = 0; draw(); },
+  attach: async () => { sent.push(...await photos(true)); sent.splice(9); draw(); },
+  skills: () => skillsSheet(null, 'skill'),
+  skill: async ({ name }, button) => { if (await act({ do: 'skill', name })) button.classList.toggle('on'); },
+  'with-list': async ({ list }) => {
+    if (!(await keepLimit())) return;
+    const chat = state.chat;
+    const [names, on, title] = { network: [chat.networks, chat.network, 'Сеть для видео'], photo: [chat.photos, chat.photo, 'Сеть для картинок'], account: [chat.accounts, chat.account, 'Аккаунт'] }[list];
+    sheet(`${titled(title)}<div>${names.map((name, index) => option(name, index === on, go('choose', { what: list, index }))).join('') || '<div class="m">Аккаунтов ещё нет. Войти можно только на Mac: Настройки, Аккаунты.</div>'}</div>`);
+  },
+  set: async ({ what, value }) => { if (await keepLimit() && await tell({ do: 'set', what, value })) { await fresh(); withSheet(); } },
+  'with-done': async () => { if (await keepLimit()) { shut(); fresh(); } },
+  launch: ({ id }) => launchSheet(id),
+  send: async ({ id, agreed }) => {
+    shut();
+    if (await act(id === undefined ? { do: 'approve-all', agreed } : { do: 'approve', id, agreed })) toast(state.chat.view === STEP.video ? 'Отправлено в очередь. Идёт по одному.' : 'Запущено.');
+  },
+  own: async ({ id }) => { const [one] = await photos(false); if (one && await act({ do: 'own', id, photo: one.name })) toast('Ваше фото поставлено.'); },
+  anew: async ({ id }) => {
+    if (!(await ask('Ещё вариант?', 'Промпт останется тем же. Нынешняя картинка останется в папке ролика, а карточка снова будет ждать запуска.', 'Дальше'))) return;
+    if (await act({ do: 'anew', id })) launchSheet(id);
+  },
+  library: async ({ id }) => {
+    const said = await tell({ do: 'library' });
+    if (said) sheet(`${titled('Библиотека')}<div>${said.items.map((kept) => `<button class="opt" ${go('take', { picture: kept.picture, id })}>${pic(kept.picture)}<span>${esc(kept.name)}<div class="m s">${esc(kept.kind)}</div></span></button>`).join('') || '<div class="m">Здесь ещё пусто. У готовой картинки нажмите «В библиотеку».</div>'}</div>`);
+  },
+  take: async ({ picture, id }) => { if (await act(id === undefined ? { do: 'take', picture } : { do: 'take', picture, id })) shut(); },
+  voices: async ({ id }) => {
+    const said = await tell({ do: 'voices' });
+    if (!said) return;
+    if (said.reading) { toast('Mac читает список голосов. Нажмите ещё раз через пару секунд.'); return; }
+    const card = state.chat.cards.find((held) => held.id === id);
+    sheet(`${titled('Голос')}<div>${said.voices.map((voice) => option(voice, card?.voice === voice, go('cast', { id, voice }))).join('')}</div>`);
+  },
+  cast: async ({ id, voice }) => { if (await act({ do: 'voice', id, voice })) shut(); },
+  clip: async ({ id, how }) => {
+    if (how === 'remove' && !(await ask('Убрать с монтажа?', 'Сам файл останется. Вернуть можно кнопкой «Отменить».', 'Убрать'))) return;
+    act({ do: 'clip', id, how });
+  },
+  undo: async () => { if (await ask('Отменить последнюю правку?', 'Отменится последнее изменение на монтаже, где бы оно ни было сделано: здесь или на Mac.', 'Отменить правку')) act({ do: 'undo' }); },
+  captions: ({ on }) => act({ do: 'captions', how: on ? 'on' : 'off' }),
+  styles: async () => {
+    const said = await tell({ do: 'styles' });
+    if (said) sheet(`${titled('Стиль субтитров')}<div>${said.styles.map((style) => option(style.name, style.chosen, go('style', { style: style.id }))).join('')}</div>`);
+  },
+  style: async ({ style }) => { if (await act({ do: 'captions', how: 'style', style })) shut(); },
+  build: async () => { if (await act({ do: 'build' })) $('main').scrollTop = 0; },
+  'stop-build': async () => { if (await ask('Остановить сборку?', 'Ролик не будет дособран. Монтаж останется как есть.', 'Остановить')) act({ do: 'stop-build' }); },
+  'watch-film': ({ file }) => watchFilm(file),
+  'watch-file': ({ file, name }) => play({ source: `/file/${file}`, pill: name, low: '' }),
+  'to-step': async ({ step, file }) => {
+    if (file) at.film = file;
+    if (!(await act({ do: 'view', step }))) return;
+    stopWatching();
+    at.tab = 'films';
+    at.room = true;
+    $('main').scrollTop = 0;
+    draw();
+  },
+  'pick-film': () => sheet(`${titled('Какой ролик')}<div>${state.afar.films.map((film) => option(film.name, film.file === at.film, go('film-is', { file: film.file }))).join('')}</div>`),
+  'film-is': ({ file }) => { at.film = file; shut(); draw(); },
+  caption: () => sheet(`<b>Описание</b><textarea id="caption" style="min-height:34dvh" aria-label="Описание">${esc(state.afar.out.caption)}</textarea>
+    <button class="row m s" ${go('voice')} data-into="caption">${ic('mic')}Можно сказать голосом</button>
+    <div class="row"><button class="b" ${go('close')}>Отмена</button><button class="b r" ${go('save-caption')}>Сохранить</button></div>`),
+  'save-caption': async () => { if (await act({ do: 'caption', text: $('caption').value })) shut(); },
+};
+
 const GO = {
   again: () => (state ? poll() : enter()),
   close: shut,
-  tab: ({ id }) => { at.tab = id; $('main').fresh = true; $('main').scrollTop = 0; draw(); },
+  tab: ({ id }) => { if (id === 'films' && at.tab === 'films' && !at.want) at.room = false; at.tab = id; $('main').fresh = true; $('main').scrollTop = 0; draw(); },
   do: (order) => act(order),
   search: () => searchSheet(state.trends.top, state.trends.span),
   wish: ({ top, span }) => searchSheet(top, span),
@@ -570,7 +954,8 @@ const GO = {
   'leave-study': () => { at.study = false; draw(); },
   film: async () => {
     if (!(await ask('Сделать свой ролик?', 'На Mac откроется новый проект, и Claude начнёт с сюжета. Открытый проект сохранится и закроется.', 'Создать'))) return;
-    if (await act({ do: 'film' })) { at.study = false; at.tab = 'chat'; $('main').fresh = true; draw(); }
+    const before = state.project;
+    if (await act({ do: 'film' })) { at.study = false; wantOpen({ title: 'Новый ролик', before }); }
   },
   'watch-trend': ({ i }) => watchTrend(i),
   'watch-video': ({ id }) => watchVideo(id),
@@ -582,13 +967,13 @@ const GO = {
     $('over').querySelector('video')?.pause();
     sheet(`<b>Что переделать?</b><textarea id="note" aria-label="Что переделать" placeholder="Например: Леон улыбается слишком рано. Пусть сначала отведёт взгляд."></textarea>
       <button class="row m s" ${go('voice')} data-into="note">${ic('mic')}Можно сказать голосом</button>
-      <div class="m s">Claude поправит промпт и покажет его вам. Новая генерация начнётся только после вашего «Сгенерировать». Старое видео останется.</div>
+      <div class="m s">Claude поправит промпт и покажет его вам. Новая генерация начнётся только после вашего «Запустить». Старое останется в папке ролика.</div>
       <div class="row"><button class="b" ${go('close')}>Отмена</button><button class="b r" ${go('send-redo', { id })}>Переделать</button></div>`);
   },
   'send-redo': async ({ id }) => {
     const note = $('note').value.trim();
     if (!note) { toast('Напишите или скажите, что переделать.', true); return; }
-    if (await act({ do: 'redo', id, note })) { shut(); stopWatching(); at.tab = 'chat'; $('main').fresh = true; draw(); }
+    if (await act({ do: 'redo', id, note })) { shut(); stopWatching(); at.tab = 'films'; at.room = true; $('main').fresh = true; draw(); }
   },
   edit: ({ id }) => {
     const card = state.chat.cards.find((held) => held.id === id);
@@ -602,14 +987,11 @@ const GO = {
     if (cards && !(await ask('Подготовить заново?', 'Claude напишет карточки этого шага ещё раз. Готовое останется.', 'Подготовить'))) return;
     act({ do: 'prepare' });
   },
-  with: () => {
-    const chat = state.chat;
-    const list = (title, what, names, chosen) => (names.length ? `<div><div class="m s" style="margin-bottom:6px">${title}</div>${names.map((name, index) => `<button class="b ${index === chosen ? 'r' : ''}" style="width:100%;margin-bottom:6px" ${go('choose', { what, index })}>${esc(name)}</button>`).join('')}</div>` : '');
-    sheet(`<b>Чем делать</b>${chat.view === 4 ? list('Сеть для видео', 'network', chat.networks, chat.network) : chat.view === 3 ? '' : list('Сеть для картинок', 'photo', chat.photos, chat.photo)}${list('Аккаунт', 'account', chat.accounts, chat.account)}<div class="m s">Платно или бесплатно и предел цены выбираются на Mac.</div>`);
-  },
-  choose: async (order) => { if (await act({ do: 'choose', ...order })) shut(); },
+  with: withSheet,
+  choose: async (order) => { if (await tell({ do: 'choose', ...order })) { await fresh(); withSheet(); } },
   remove: async ({ id, name }) => { if (await ask('Убрать из очереди?', `«${name}» не будет генерироваться. Готовые файлы останутся.`, 'Убрать')) act({ do: 'remove', id }); },
   voice: (_, button) => voice(button.dataset.into),
+  ...AFAR,
 };
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-go]');
@@ -627,7 +1009,8 @@ $('ask').addEventListener('submit', async (event) => {
   const text = box.value.trim();
   if (!text) return;
   $('main').fresh = true;
-  if (await act({ do: 'ask', text })) { box.value = ''; grow(box); }
+  const names = sent.map((one) => one.name);
+  if (await act({ do: 'ask', text, photos: names })) { box.value = ''; sent = []; grow(box); draw(); }
 });
 
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
