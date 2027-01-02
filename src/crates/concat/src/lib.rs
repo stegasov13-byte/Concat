@@ -356,7 +356,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     let to_library = studio.sounds.shown
                         && !paths.is_empty()
                         && paths.iter().all(|path| concat_host::sounds::is_sound(path));
-                    if studio.on_start {
+                    if studio.on_start
+                        && studio.make.takes_trial()
+                        && let Some(clip) = paths.iter().find(|path| is_clip(path))
+                    {
+                        // The page for trial reels asks for a clip.
+                        let clip = clip.clone();
+                        studio.handle(Msg::Make(MakeMsg::TrialClip(clip)));
+                    } else if studio.on_start {
                         // On the launch screen there is no project to
                         // import into: a dropped project opens, and media
                         // starts one.
@@ -2583,6 +2590,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_export_reveal(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Reveal));
     }));
+    app.on_export_trial(on_window!(|state| {
+        state.handle(Msg::Export(ExportMsg::Trial));
+    }));
     app.on_export_cancel(on_window!(|state| {
         state.handle(Msg::Export(ExportMsg::Cancel));
     }));
@@ -3332,6 +3342,17 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 /// through its own window internals: the keystroke that reaches the keymap
 /// carries no target, and a flag each field kept would stay set when a
 /// sheet closed with its field still focused.
+/// Whether `path` is a film Instagram takes, by its extension.
+fn is_clip(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["mp4", "mov"]
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
+}
+
 fn typing(app: &App) -> bool {
     use slint::private_unstable_api::re_exports::{TextInput, WindowInner};
     WindowInner::from_pub(app.window())
