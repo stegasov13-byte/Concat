@@ -81,6 +81,8 @@ pub enum ExportMsg {
     FolderChosen(String),
     /// Show the finished file in the file manager.
     Reveal,
+    /// The finished file, to the page for trial reels.
+    Trial,
     Start,
     /// The film as it is, under a name that is free: the phone asks.
     Film,
@@ -346,6 +348,12 @@ impl ExportPane {
                     && let Err(error) = platform::reveal(&self.written)
                 {
                     studio.notify(&i18n::tf("export.couldNotShowFile", &[&error]), true);
+                }
+            }
+            ExportMsg::Trial => {
+                if !self.written.is_empty() {
+                    let clip = std::path::PathBuf::from(&self.written);
+                    studio.handle(Msg::Make(crate::panes::make::MakeMsg::TrialClip(clip)));
                 }
             }
             ExportMsg::Start => self.start(studio),
