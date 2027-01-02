@@ -1,23 +1,23 @@
 {
   "ru": [
-    "Телефон: с него теперь делается весь ролик, от идеи и фото до готового фильма.",
-    "Телефон: сеть, аккаунт, оплата и качество выбираются прямо там, а перед запуском видно, что и за сколько отправится.",
-    "Телефон: порядок блоков, субтитры, сборка, скачивание ролика и публикация в Instagram с подтверждением.",
-    "Телефон: чат с Claude без ролика, скиллы и фото к сообщению.",
-    "Mac: программа может открываться сама при включении. Это выключатель в настройках, в разделе пульта."
+    "Тренды: поиск по темам снова приносит свежие ролики. В прошлой версии он за короткий срок почти ничего не находил.",
+    "Тренды: немецкие, русские и другие темы ищутся отдельно, а спорт и новости больше не вытесняют остальное.",
+    "Тренды: если по темам ничего не нашлось, программа прямо об этом говорит.",
+    "Телефон: внизу экрана больше нет пустой полосы, кнопки стоят у самого края.",
+    "Чаты с Claude можно удалять, а перед удалением чата или проекта из списка программа спрашивает."
   ],
   "de": [
-    "Handy: Ein ganzer Clip entsteht jetzt von dort, von der Idee und den Fotos bis zum fertigen Film.",
-    "Handy: Modell, Konto, Bezahlung und Qualität wählst du direkt dort, und vor dem Start siehst du, was zu welchem Preis gesendet wird.",
-    "Handy: Reihenfolge der Blöcke, Untertitel, Export, Herunterladen und Veröffentlichen auf Instagram mit Bestätigung.",
-    "Handy: Chat mit Claude ohne Clip, Skills und Fotos zur Nachricht.",
-    "Mac: Das Programm kann beim Einschalten von selbst starten. Der Schalter steht in den Einstellungen bei der Fernbedienung."
+    "Trends: Die Suche nach Themen bringt wieder frische Clips. In der letzten Version fand sie für kurze Zeiträume fast nichts.",
+    "Trends: Deutsche, russische und andere Themen werden getrennt gesucht, und Sport und Nachrichten verdrängen den Rest nicht mehr.",
+    "Trends: Wenn nach Themen nichts gefunden wurde, sagt das Programm es.",
+    "Handy: Der leere Streifen unten ist weg, die Tasten sitzen jetzt am Rand des Bildschirms.",
+    "Chats mit Claude lassen sich löschen, und bevor ein Chat oder ein Projekt aus der Liste verschwindet, fragt das Programm nach."
   ],
   "en": [
-    "Phone: a whole film is now made from there, from the idea and the photos to the finished video.",
-    "Phone: choose model, account, payment and quality right there, and see what is sent for how much before it is.",
-    "Phone: order of the clips, captions, export, download, and publishing to Instagram after you confirm.",
-    "Phone: chat with Claude without a film, with skills and photos.",
-    "Mac: the program can open by itself when the Mac is switched on. The switch is in the settings, with the remote control."
+    "Trends: looking by theme brings recent clips again. The last version found next to nothing for a short time.",
+    "Trends: German, Russian and other themes are looked up on their own, and sport and news no longer crowd out the rest.",
+    "Trends: when nothing was found by theme, the program says so.",
+    "Phone: the empty strip at the bottom is gone, the tabs now sit at the edge of the screen.",
+    "Chats with Claude can be deleted, and the program asks before a chat or a project leaves its list."
   ]
 }
