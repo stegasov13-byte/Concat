@@ -301,8 +301,13 @@ impl MakePane {
         let count = offsets.len();
         let kept = &self.trying.kept;
         let mut said = format!(
-            "Аккаунт {}. Выйдет {} как пробные рилсы",
+            "Аккаунт {}. {} {} как пробные рилсы",
             kept.account_name,
+            if count == 1 {
+                "Выйдет"
+            } else {
+                "Выйдут"
+            },
             copies(count)
         );
         if count > 1 {

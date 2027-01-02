@@ -937,7 +937,9 @@ mod tests {
         refused(pane.phone_act(&order, &mut studio));
         pane.trying.kept.account = "1".into();
         pane.trying.kept.account_name = "me".into();
-        let asked = pane.phone_act(&order, &mut studio).expect("an answer");
+        // In the phone's language, as the program does it.
+        let asked = crate::i18n::in_language("ru", || pane.phone_act(&order, &mut studio));
+        let asked = asked.expect("an answer");
         let said = asked["text"].as_str().expect("words");
         assert!(said.contains("3 копии") && said.contains("5 мин"), "{said}");
         assert!(pane.trying.preparing.is_none());
