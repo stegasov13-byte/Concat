@@ -16,13 +16,17 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 
 use crate::eyes::{self, EyesError};
-use crate::instagram::{self, Unsent};
+use crate::instagram::{self, Reel, Unsent};
 use crate::unique;
 
 /// How many versions can be asked for.
 pub const COUNTS: [usize; 5] = [1, 2, 3, 5, 10];
 /// How many minutes can lie between two.
-pub const GAPS: [u64; 4] = [60, 180, 360, 1440];
+pub const GAPS: [u64; 7] = [5, 15, 30, 60, 180, 360, 1440];
+/// How many go out on one account within a day. Instagram has a limit it
+/// does not tell, and shuts whoever goes over it out for longer.
+pub const MOST_A_DAY: usize = 6;
+const DAY: u64 = 86_400;
 /// How often one is sent before it is given up, and how many seconds later.
 const TRIES: u32 = 3;
 const LATER: u64 = 600;
@@ -98,6 +102,58 @@ pub struct Draft {
     pub words: String,
     /// Its versions.
     pub trials: Vec<Trial>,
+    /// When the first goes out, in seconds since 1970; nought for at once.
+    pub start: u64,
+}
+
+/// Versions of a clip the person wants out without looking at them: they
+/// are made when it is their turn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wish {
+    /// The clip.
+    pub reel: Reel,
+    /// How many versions.
+    pub count: usize,
+    /// In minutes.
+    pub gap: u64,
+    /// As in [`Draft`].
+    pub start: u64,
+    /// The account the person agreed to, and what it is called.
+    pub account: String,
+    /// What that is called.
+    pub account_name: String,
+}
+
+/// One that went out, or may have.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Gone {
+    account: String,
+    at: u64,
+}
+
+/// The first moment from `at` on that leaves no more than [`MOST_A_DAY`]
+/// within any day, beside those `held`.
+fn fitting(held: &[u64], mut at: u64) -> u64 {
+    loop {
+        let mut all = held.to_vec();
+        all.push(at);
+        all.sort_unstable();
+        let over = all
+            .windows(MOST_A_DAY + 1)
+            .filter(|some| some[0] <= at && at <= some[MOST_A_DAY])
+            .any(|some| some[MOST_A_DAY] - some[0] < DAY);
+        if !over {
+            return at;
+        }
+        // It becomes free only when a day is over since one of them.
+        let next = held.iter().map(|one| one + DAY).filter(|free| *free > at);
+        match next.min() {
+            Some(free) => at = free,
+            None => return at,
+        }
+    }
 }
 
 /// All there is of them.
@@ -120,6 +176,9 @@ pub struct Trials {
     pub account: String,
     /// What that is called.
     pub account_name: String,
+    /// What is still to be made, and then goes out by itself.
+    pub wishes: Vec<Wish>,
+    gone: Vec<Gone>,
     last: u64,
 }
 
@@ -134,6 +193,8 @@ impl Default for Trials {
             stopped: false,
             account: String::new(),
             account_name: String::new(),
+            wishes: Vec::new(),
+            gone: Vec::new(),
             last: 0,
         }
     }
@@ -156,6 +217,10 @@ impl Trials {
         for trial in &mut kept.queue {
             if trial.standing == Standing::Sending {
                 trial.standing = Standing::Unsure;
+                kept.gone.push(Gone {
+                    account: trial.account.clone(),
+                    at: crate::steps::now(),
+                });
             }
         }
         Ok(kept)
@@ -171,21 +236,116 @@ impl Trials {
 
     /// Takes over what was prepared, with the numbers that are its own.
     pub fn prepared(&mut self, mut draft: Draft) {
+        self.number(&mut draft);
+        self.draft = Some(draft);
+    }
+
+    fn number(&mut self, draft: &mut Draft) {
         for trial in &mut draft.trials {
             self.last += 1;
             trial.id = self.last;
         }
-        self.draft = Some(draft);
+    }
+
+    /// How many went out on `account` within the day before `now`.
+    pub fn lately(&self, account: &str, now: u64) -> usize {
+        let lately = |gone: &&Gone| gone.account == account && gone.at + DAY > now;
+        self.gone.iter().filter(lately).count()
+    }
+
+    /// When each goes out on `account` that is wished for `offsets` seconds
+    /// after `start`, or after those that wait when that is nought.
+    pub fn times(
+        &self,
+        account: &str,
+        start: u64,
+        offsets: impl IntoIterator<Item = u64>,
+        now: u64,
+    ) -> Vec<u64> {
+        let first = if start == 0 {
+            self.first(now)
+        } else {
+            start.max(now)
+        };
+        let waits = |trial: &&Trial| {
+            trial.account == account
+                && matches!(trial.standing, Standing::Waiting | Standing::Sending)
+        };
+        let mut held: Vec<u64> = { self.gone.iter() }
+            .filter(|gone| gone.account == account)
+            .map(|gone| gone.at)
+            .chain(self.queue.iter().filter(waits).map(|trial| trial.at))
+            .collect();
+        offsets
+            .into_iter()
+            .map(|offset| {
+                let at = fitting(&held, first + offset);
+                held.push(at);
+                at
+            })
+            .collect()
+    }
+
+    /// When each of the draft would go out.
+    pub fn draft_times(&self, now: u64) -> Vec<u64> {
+        self.draft.as_ref().map_or_else(Vec::new, |draft| {
+            let offsets = draft.trials.iter().map(|trial| trial.at);
+            self.times(&self.account, draft.start, offsets, now)
+        })
+    }
+
+    /// What `wish` asked for is made: it goes out at its times.
+    pub fn granted(&mut self, wish: &Wish, mut draft: Draft, now: u64) {
+        self.number(&mut draft);
+        draft.start = wish.start;
+        for trial in &mut draft.trials {
+            // Better the words it had than none.
+            if trial.caption.trim().is_empty() {
+                trial.caption.clone_from(&wish.reel.caption);
+            }
+            trial.account.clone_from(&wish.account);
+            trial.account_name.clone_from(&wish.account_name);
+        }
+        self.line_up(draft, wish.gap, now);
+    }
+
+    fn line_up(&mut self, draft: Draft, gap: u64, now: u64) {
+        let account = { draft.trials.first() }
+            .map(|trial| trial.account.clone())
+            .unwrap_or_default();
+        let offsets = draft.trials.iter().map(|trial| trial.at);
+        let times = self.times(&account, draft.start, offsets, now);
+        // What is over makes room.
+        let over = |trial: &&Trial| trial.standing == Standing::Out;
+        self.queue.iter().filter(over).for_each(discard);
+        self.queue.retain(|trial| trial.standing != Standing::Out);
+        let graduates = self.graduates;
+        let trials = draft.trials.into_iter().zip(times);
+        self.queue.extend(trials.map(|(mut trial, at)| {
+            trial.at = at;
+            trial.gap = gap * 60;
+            trial.graduates = graduates;
+            trial.standing = Standing::Waiting;
+            trial
+        }));
+        self.queue.sort_by_key(|trial| trial.at);
     }
 
     /// When the first of the draft would go out: now, or after those that
-    /// wait already.
+    /// wait already. Those planned for much later are not waited for.
     pub fn first(&self, now: u64) -> u64 {
-        self.queue
-            .iter()
+        let mut held: Vec<(u64, u64)> = { self.queue.iter() }
             .filter(|trial| matches!(trial.standing, Standing::Waiting | Standing::Sending))
-            .map(|trial| trial.at.max(now) + trial.gap)
-            .fold(now, u64::max)
+            .map(|trial| (trial.at.max(now), trial.gap))
+            .collect();
+        held.sort_unstable();
+        held.into_iter().fold(now, |first, (at, gap)| {
+            if at < first + gap {
+                first.max(at + gap)
+            } else {
+                first
+            }
+        })
     }
 
     /// The person agrees to what is in the draft: it goes out from `now` on.
@@ -194,29 +354,14 @@ impl Trials {
         if self.account.is_empty() {
             return false;
         }
-        let first = self.first(now);
-        let Some(draft) = self.draft.take() else {
+        let Some(mut draft) = self.draft.take() else {
             return false;
         };
-        // What is over makes room.
-        for over in self
-            .queue
-            .iter()
-            .filter(|trial| trial.standing == Standing::Out)
-        {
-            discard(over);
-        }
-        self.queue.retain(|trial| trial.standing != Standing::Out);
-        self.queue.extend(draft.trials.into_iter().map(|mut trial| {
-            trial.at += first;
-            trial.gap = self.gap * 60;
+        for trial in &mut draft.trials {
             trial.account.clone_from(&self.account);
             trial.account_name.clone_from(&self.account_name);
-            trial.graduates = self.graduates;
-            trial.standing = Standing::Waiting;
-            trial
-        }));
-        self.queue.sort_by_key(|trial| trial.at);
+        }
+        self.line_up(draft, self.gap, now);
         self.stopped = false;
         true
     }
@@ -235,6 +380,20 @@ impl Trials {
             return None;
         }
         self.queue.sort_by_key(|trial| trial.at);
+        self.gone.retain(|gone| gone.at + DAY > now);
+        // However they came to be due together: no more than that a day.
+        for trial in &mut self.queue {
+            if trial.standing == Standing::Waiting && trial.at <= now {
+                let mut lately: Vec<u64> = { self.gone.iter() }
+                    .filter(|gone| gone.account == trial.account)
+                    .map(|gone| gone.at)
+                    .collect();
+                lately.sort_unstable();
+                if let Some(at) = lately.len().checked_sub(MOST_A_DAY) {
+                    trial.at = lately[at] + DAY;
+                }
+            }
+        }
         let found = self
             .queue
             .iter_mut()
@@ -258,6 +417,12 @@ impl Trials {
         let Some(trial) = self.queue.iter_mut().find(|trial| trial.id == id) else {
             return false;
         };
+        if matches!(found, Ok(_) | Err(Unsent::MaybeOut(_))) {
+            self.gone.push(Gone {
+                account: trial.account.clone(),
+                at: now,
+            });
+        }
         match found {
             Ok(link) => {
                 trial.standing = Standing::Out;
@@ -472,6 +637,7 @@ pub fn prepare(
         clip: clip.to_owned(),
         words,
         trials,
+        start: 0,
     };
     Ok((draft, missing))
 }
@@ -605,6 +771,77 @@ mod tests {
         let mut ids: Vec<u64> = kept.queue.iter().map(|trial| trial.id).collect();
         ids.dedup();
         assert_eq!(ids, [1, 2, 3]);
+    }
+
+    #[test]
+    fn no_more_than_six_go_out_within_a_day() {
+        let kept = agreed(0, 0);
+        let times = kept.times("1", 1000, (0..8).map(|place| place * 300), 0);
+        assert_eq!(times[5], 1000 + 5 * 300);
+        assert_eq!(times[6], 1000 + DAY);
+        assert_eq!(times[7], 1300 + DAY);
+        // Those of another clip count too, wherever they are put.
+        let mut kept = Trials {
+            account: "1".into(),
+            gap: 60,
+            ..Trials::default()
+        };
+        kept.prepared(draft(5, 60));
+        assert!(kept.agree(50_000));
+        assert_eq!(kept.times("1", 10_000, [0, 300], 0), [10_000, 10_000 + DAY]);
+        assert_eq!(kept.times("2", 10_000, [0, 300], 0), [10_000, 10_300]);
+    }
+
+    #[test]
+    fn a_seventh_waits_even_when_it_is_asked_for_at_once() {
+        let mut kept = agreed(7, 0);
+        for trial in &mut kept.queue {
+            trial.at = 0;
+            trial.gap = 0;
+        }
+        for place in 0..6 {
+            let trial = kept.due(100 + place).expect("one of six");
+            kept.sent(trial.id, Ok(String::new()), 100 + place);
+        }
+        assert_eq!(kept.lately("1", 200), 6);
+        assert_eq!(kept.due(200), None);
+        assert_eq!(kept.waiting().next().expect("the seventh").at, 100 + DAY);
+        assert!(kept.due(100 + DAY).is_some());
+    }
+
+    #[test]
+    fn what_is_planned_for_later_does_not_hold_up_what_goes_out_now() {
+        let mut kept = agreed(0, 0);
+        let mut later = draft(2, 180);
+        later.start = 90_000;
+        kept.prepared(later);
+        assert!(kept.agree(0));
+        assert_eq!(kept.queue[0].at, 90_000);
+        assert_eq!(kept.first(0), 0);
+        assert_eq!(kept.first(85_000), 90_000 + 2 * 180 * 60);
+    }
+
+    #[test]
+    fn what_is_planned_goes_out_at_its_time_with_its_words() {
+        let mut kept = agreed(0, 0);
+        let wish = Wish {
+            reel: Reel {
+                caption: "Old words".into(),
+                ..Reel::default()
+            },
+            gap: 5,
+            start: 9000,
+            account: "2".into(),
+            ..Wish::default()
+        };
+        let mut made = draft(2, 5);
+        made.trials[1].caption.clear();
+        kept.granted(&wish, made, 100);
+        assert_eq!(kept.due(8999), None);
+        let first = kept.due(9000).expect("the first");
+        assert_eq!((first.account.as_str(), first.caption.as_str()), ("2", "0"));
+        assert_eq!(kept.queue[1].caption, "Old words");
+        assert_eq!(kept.queue[1].at, 9300);
     }
 
     #[test]
