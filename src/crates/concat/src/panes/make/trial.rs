@@ -42,6 +42,10 @@ pub(super) struct Trying {
     broken: bool,
     /// The clip versions are being made of, and how far that is.
     pub preparing: Option<(String, Stage, Arc<AtomicBool>)>,
+    /// What is being made is the first of the wishes.
+    pub straight: bool,
+    /// When the draft that is being made is to go out.
+    pub start: u64,
     /// Those a new description is being written for.
     anew: Vec<u64>,
     /// The ones that go out are looked at while there is a draft.
@@ -51,7 +55,7 @@ pub(super) struct Trying {
     /// Asked before the draft goes.
     asked: bool,
     /// The account is being looked up.
-    checking: bool,
+    pub checking: bool,
     /// The row that is typed into.
     row: usize,
     /// The one going out later whose words are open.
@@ -80,7 +84,7 @@ impl Trying {
             ..Trying::default()
         };
         trying.read();
-        if trying.kept.waiting().next().is_some() {
+        if trying.kept.waiting().next().is_some() || !trying.kept.wishes.is_empty() {
             tell(MakeMsg::TrialTurn);
         }
         trying
@@ -100,7 +104,7 @@ impl Trying {
     }
 
     /// Whether these are this window's to change and to send.
-    fn mine(&mut self) -> Result<(), String> {
+    pub(super) fn mine(&mut self) -> Result<(), String> {
         if self.place.is_none() {
             std::fs::create_dir_all(&self.folder).map_err(|error| error.to_string())?;
             self.place = Some(
@@ -159,7 +163,18 @@ impl Trying {
         }
     }
 
-    fn by_id(&mut self, id: u64) -> Option<&mut Trial> {
+    /// Whether a new description is being written for it.
+    pub(super) fn is_writing(&self, id: u64) -> bool {
+        self.anew.contains(&id)
+    }
+
+    /// Where it is in the draft.
+    pub(super) fn in_draft(&self, id: u64) -> Option<usize> {
+        let draft = self.kept.draft.as_ref()?;
+        draft.trials.iter().position(|trial| trial.id == id)
+    }
+
+    pub(super) fn by_id(&mut self, id: u64) -> Option<&mut Trial> {
         let draft = self
             .kept
             .draft
@@ -186,7 +201,7 @@ fn address(file: &Path) -> String {
 }
 
 /// A time to come: "Today, 18:00".
-fn when(at: u64) -> String {
+pub(super) fn when(at: u64) -> String {
     let (day, time) = clock(at);
     if day == clock(now()).0 {
         tf("trial.today", &[&time])
@@ -198,7 +213,7 @@ fn when(at: u64) -> String {
 }
 
 /// How long until `at`.
-fn until(at: u64) -> String {
+pub(super) fn until(at: u64) -> String {
     let minutes = at.saturating_sub(now()).div_ceil(60);
     let long = if minutes < 60 {
         tf("format.minutes", &[&minutes])
@@ -277,7 +292,7 @@ impl MakePane {
         studio.notify(&error, true);
     }
 
-    fn keep_trials(&mut self, studio: &mut Studio) -> bool {
+    pub(super) fn keep_trials(&mut self, studio: &mut Studio) -> bool {
         let kept = self.trying.save();
         self.wind();
         match kept {
@@ -292,7 +307,8 @@ impl MakePane {
     /// The clock runs, and the Mac stays awake, as long as one waits.
     fn wind(&mut self) {
         let trying = &mut self.trying;
-        let waits = !trying.kept.stopped && trying.kept.waiting().next().is_some();
+        let kept = &trying.kept;
+        let waits = !kept.stopped && (kept.waiting().next().is_some() || !kept.wishes.is_empty());
         if !waits {
             trying.turns = None;
             trying.awake = None;
@@ -372,6 +388,22 @@ impl MakePane {
                 self.keep_trials(studio);
                 self.turn_trials(studio);
             }
+            MakeAct::TrialPlan
+            | MakeAct::TrialSooner
+            | MakeAct::TrialAfter
+            | MakeAct::TrialNextDay => {
+                if let Some(draft) = &mut self.trying.kept.draft {
+                    draft.start = match act {
+                        // The next half hour, or at once again.
+                        MakeAct::TrialPlan if draft.start == 0 => (now() / NUDGE + 1) * NUDGE,
+                        MakeAct::TrialPlan => 0,
+                        MakeAct::TrialSooner => draft.start.saturating_sub(NUDGE).max(now()),
+                        MakeAct::TrialAfter => draft.start + NUDGE,
+                        _ => draft.start + 86_400,
+                    };
+                    self.keep_trials(studio);
+                }
+            }
             MakeAct::TrialWatch => self.watch_trial(at),
             MakeAct::TrialCover => self.next_cover(at, studio),
             MakeAct::TrialAnew => self.write_anew(at, studio),
@@ -395,24 +427,10 @@ impl MakePane {
                 self.trying.editing = if self.trying.editing == id { None } else { id };
             }
             MakeAct::TrialRemove => {
-                match self.trying.page() {
-                    Page::Empty => return,
-                    Page::Draft => {
-                        let Some(draft) = &mut self.trying.kept.draft else {
-                            return;
-                        };
-                        if at >= draft.trials.len() {
-                            return;
-                        }
-                        trials::discard(&draft.trials.remove(at));
-                        if draft.trials.is_empty() {
-                            self.trying.kept.draft = None;
-                            self.trying.adding = true;
-                        }
-                    }
-                    Page::Queue => self.trying.kept.remove(at),
+                let id = self.trying.rows().get(at).map(|trial| trial.id);
+                if let Some(id) = id {
+                    self.remove_trial(id, studio);
                 }
-                self.keep_trials(studio);
             }
             MakeAct::TrialAgain => {
                 self.trying.kept.again(at, now());
@@ -430,6 +448,23 @@ impl MakePane {
             }
             _ => {}
         }
+    }
+
+    /// Takes a version off the list it is in.
+    pub(super) fn remove_trial(&mut self, id: u64, studio: &mut Studio) {
+        let trying = &mut self.trying;
+        if let Some(at) = trying.in_draft(id) {
+            if let Some(draft) = &mut trying.kept.draft {
+                trials::discard(&draft.trials.remove(at));
+                if draft.trials.is_empty() {
+                    trying.kept.draft = None;
+                    trying.adding = true;
+                }
+            }
+        } else if let Some(at) = trying.kept.queue.iter().position(|trial| trial.id == id) {
+            trying.kept.remove(at);
+        }
+        self.keep_trials(studio);
     }
 
     pub(super) fn trial_edited(&mut self, text: String, studio: &mut Studio) {
@@ -543,13 +578,29 @@ impl MakePane {
             return;
         }
         // What was prepared before is not thrown away unasked.
+        self.trying.looking = false;
         if self.trying.kept.draft.is_some() {
-            self.trying.looking = false;
             studio.notify(&t("trial.draftFirst"), true);
             return;
         }
         self.trying.films = None;
-        self.trying.looking = false;
+        let (count, gap) = (self.trying.kept.count, self.trying.kept.gap);
+        self.trying.start = 0;
+        self.make_trials(source, count, gap, studio);
+    }
+
+    /// The same, whatever the window shows.
+    pub(super) fn make_trials(
+        &mut self,
+        source: Source,
+        count: usize,
+        gap: u64,
+        studio: &mut Studio,
+    ) {
+        if self.trying.preparing.is_some() {
+            return;
+        }
+        self.trying.straight = false;
         let cancel: Arc<AtomicBool> = Arc::default();
         let (name, stage) = match &source {
             Source::Clip(clip) => (file_name(clip), Stage::Making(0)),
@@ -564,7 +615,6 @@ impl MakePane {
         let dirs = studio.host.dirs.clone();
         let transcriber = Arc::clone(&studio.host.transcriber);
         let (root, counter) = (self.trying.folder.clone(), unique::counter(&dirs.config));
-        let (count, gap) = (self.trying.kept.count, self.trying.kept.gap);
         let language = language();
         if !start(move || {
             let _awake = Awake::hold();
@@ -634,13 +684,28 @@ impl MakePane {
     }
 
     pub(super) fn trials_prepared(&mut self, found: Prepared, studio: &mut Studio) {
-        self.trying.preparing = None;
+        let stopped = { self.trying.preparing.take() }
+            .is_some_and(|(_, _, cancel)| cancel.load(Ordering::Relaxed));
+        let wish = (std::mem::take(&mut self.trying.straight)
+            && !self.trying.kept.wishes.is_empty())
+        .then(|| self.trying.kept.wishes.remove(0));
+        let wished = wish.is_some();
         let said = match found {
-            Ok((draft, missing)) => {
-                self.trying.kept.prepared(draft);
-                self.trying.adding = false;
+            // One that was stopped at the last moment does not go out.
+            Ok((draft, _)) if wished && stopped => {
+                draft.trials.iter().for_each(trials::discard);
+                None
+            }
+            Ok((mut draft, missing)) => {
+                if let Some(wish) = &wish {
+                    self.trying.kept.granted(wish, draft, now());
+                } else {
+                    draft.start = self.trying.start;
+                    self.trying.kept.prepared(draft);
+                    self.trying.adding = false;
+                    notice::show(&t("trial.title"), &t("trial.ready"));
+                }
                 self.keep_trials(studio);
-                notice::show(&t("trial.title"), &t("trial.ready"));
                 missing
                     .as_ref()
                     .and_then(eyes_trouble)
@@ -652,7 +717,27 @@ impl MakePane {
             Err(Trouble::Failed(why)) => Some(tf("trial.failed", &[&why])),
         };
         if let Some(said) = said {
+            if wished {
+                // Nobody has to be at the window then.
+                notice::show(&t("trial.title"), &said);
+            }
             Self::trial_trouble(said, studio);
+        }
+        if wished {
+            self.keep_trials(studio);
+            self.turn_trials(studio);
+        }
+    }
+
+    /// Begins with what is planned next, when nothing else is being made.
+    fn grant_wish(&mut self, studio: &mut Studio) {
+        if self.trying.preparing.is_some() || self.trying.kept.stopped {
+            return;
+        }
+        if let Some(wish) = self.trying.kept.wishes.first().cloned() {
+            let source = Source::Reel(Box::new(wish.reel));
+            self.make_trials(source, wish.count, wish.gap, studio);
+            self.trying.straight = self.trying.preparing.is_some();
         }
     }
 
@@ -701,7 +786,7 @@ impl MakePane {
     }
 
     /// Another description for one of the draft.
-    fn write_anew(&mut self, at: usize, studio: &mut Studio) {
+    pub(super) fn write_anew(&mut self, at: usize, studio: &mut Studio) {
         let Some(draft) = &self.trying.kept.draft else {
             return;
         };
@@ -760,7 +845,7 @@ impl MakePane {
     }
 
     /// The person's one press: from now on they go out by themselves.
-    fn agree_trials(&mut self, studio: &mut Studio) {
+    pub(super) fn agree_trials(&mut self, studio: &mut Studio) {
         if self.trying.checking {
             return;
         }
@@ -792,6 +877,7 @@ impl MakePane {
             self.trying.turns = None;
             return;
         }
+        self.grant_wish(studio);
         let Some(trial) = self.trying.kept.due(now()) else {
             self.wind();
             return;
@@ -864,16 +950,7 @@ impl MakePane {
         data.trial_page = page as i32;
         data.trial_counts = show::put_names(&lists.trial_counts, COUNTS.map(|n| n.to_string()));
         data.trial_count = place_of(&COUNTS, &kept.count);
-        data.trial_gaps = show::put_names(
-            &lists.trial_gaps,
-            GAPS.map(|minutes| {
-                if minutes == 1440 {
-                    t("trial.day")
-                } else {
-                    tf("trial.hours", &[&(minutes / 60)])
-                }
-            }),
-        );
+        data.trial_gaps = show::put_names(&lists.trial_gaps, GAPS.map(reels::pause));
         data.trial_gap = place_of(&GAPS, &kept.gap);
         data.trial_graduates = i32::from(kept.graduates);
         data.trial_asked = trying.asked;
@@ -895,10 +972,16 @@ impl MakePane {
             data.trial_films =
                 show::put_names(&lists.trial_films, films.iter().map(|film| file_name(film)));
         }
-        let base = match page {
-            Page::Draft => kept.first(now()),
-            _ => 0,
+        let times = match page {
+            Page::Draft => kept.draft_times(now()),
+            _ => trying.rows().iter().map(|trial| trial.at).collect(),
         };
+        data.trial_limit = tf("trial.limit", &[&trials::MOST_A_DAY]).into();
+        data.trial_start = { kept.draft.iter() }
+            .filter(|draft| draft.start > 0)
+            .map(|draft| tf("trial.start", &[&when(draft.start)]))
+            .collect::<String>()
+            .into();
         match (page, &kept.draft) {
             (Page::Draft, Some(draft)) => data.trial_film = draft.film.as_str().into(),
             (Page::Queue, _) => {
@@ -912,13 +995,14 @@ impl MakePane {
         let last = trying
             .rows()
             .iter()
-            .filter(|trial| trial.standing == Standing::Waiting)
-            .map(|trial| base + trial.at)
+            .zip(&times)
+            .filter(|(trial, _)| trial.standing == Standing::Waiting)
+            .map(|(_, at)| *at)
             .max();
         data.trial_until = last.map(when).unwrap_or_default().into();
-        let rows = trying.rows().iter();
+        let rows = trying.rows().iter().zip(times);
         let rows = rows
-            .map(|trial| self.trial_row(trial, page, base))
+            .map(|(trial, at)| self.trial_row(trial, page, at))
             .collect();
         data.trials = show::put(&lists.trials, rows);
         if let Some(id) = trying.watched
@@ -933,14 +1017,13 @@ impl MakePane {
         }
     }
 
-    fn trial_row(&self, trial: &Trial, page: Page, base: u64) -> MakeTrialRow {
+    fn trial_row(&self, trial: &Trial, page: Page, at: u64) -> MakeTrialRow {
         let [tempo, picture, contrast, colour, loudness, cut] = changes(trial.number);
         let (state, said, note) = match trial.standing {
-            Standing::Waiting if page == Page::Draft && trial.at == 0 && base <= now() => {
+            Standing::Waiting if page == Page::Draft && at <= now() => {
                 (MakeTrialState::Waiting, t("trial.atOnce"), String::new())
             }
             Standing::Waiting => {
-                let at = base + trial.at;
                 let note = if self.trying.kept.stopped {
                     t("trial.stopped")
                 } else if trial.tries > 0 {
@@ -994,7 +1077,7 @@ impl MakePane {
 }
 
 /// What is being done at `stage`.
-fn doing(stage: Stage) -> String {
+pub(super) fn doing(stage: Stage) -> String {
     match stage {
         Stage::Fetching => t("make.fetchingReel"),
         Stage::Making(share) => tf("trial.making", &[&share]),
@@ -1004,7 +1087,7 @@ fn doing(stage: Stage) -> String {
 }
 
 /// What one of the person's clips goes by: how its description begins.
-fn called(reel: &instagram::Reel) -> String {
+pub(super) fn called(reel: &instagram::Reel) -> String {
     const MOST: usize = 36;
     let line = reel.caption.lines().find(|line| !line.trim().is_empty());
     let Some(line) = line.map(str::trim) else {
@@ -1022,6 +1105,26 @@ fn place_of<T: PartialEq>(list: &[T], held: &T) -> i32 {
     list.iter()
         .position(|one| one == held)
         .map_or(-1, |at| at as i32)
+}
+
+/// A draft with these descriptions, for the tests.
+#[cfg(test)]
+pub(super) fn ready(folder: &Path, captions: &[&str]) -> Draft {
+    Draft {
+        film: "A quarrel".into(),
+        trials: captions
+            .iter()
+            .zip(1..)
+            .map(|(caption, place)| Trial {
+                place,
+                file: folder.join(format!("copy {place}.mp4")),
+                caption: (*caption).to_owned(),
+                at: u64::from(place - 1) * 300,
+                ..Trial::default()
+            })
+            .collect(),
+        ..Draft::default()
+    }
 }
 
 #[cfg(test)]

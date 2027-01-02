@@ -96,6 +96,7 @@ impl MakePane {
                 "videos": self.phone_videos(),
                 "afar": self.afar_state(studio),
                 "link": self.link.state(),
+                "reels": self.phone_reels(),
                 "notice": {
                     "token": studio.toast.token,
                     "text": studio.toast.message,
@@ -419,6 +420,7 @@ impl MakePane {
             .chain(self.steps.cards.iter().flat_map(|card| &card.files))
             .chain(jobs.iter().filter_map(|job| job.order.images.first()))
             .chain(self.link.files())
+            .chain(self.reel_files())
             .find(|path| name_of(path) == name)
             .cloned()
             .or_else(|| self.afar_file(name, studio))
@@ -441,6 +443,7 @@ impl MakePane {
             || self.running.is_some()
             || self.radar.reading.is_some()
             || self.link.at_work()
+            || self.trying.preparing.is_some()
     }
 
     // ── what it may press ──
@@ -518,6 +521,9 @@ impl MakePane {
             "link-look" | "link-video" | "link-text" | "link-stop" => {
                 self.phone_link(order, studio)
             }
+
+            // ── the person's own clips ──
+            what if what.starts_with("reel") => self.phone_reel(order, studio),
 
             // ── the queue ──
             "run" => {
@@ -780,6 +786,10 @@ mod tests {
         assert_eq!(named(Path::new("")), Value::Null);
     }
 
+    fn project_of(pane: &MakePane) -> PathBuf {
+        pane.project.clone().expect("a project")
+    }
+
     #[test]
     fn only_what_the_person_can_help_with_calls_for_them() {
         assert!(needs_person(&SiteError::SignedOut));
@@ -905,6 +915,67 @@ mod tests {
         assert_ne!(asked["agree"], agreed.as_str());
         assert!(pane.out.busy == 0 && pane.out.clip.is_none());
         assert!(pane.steps.published.is_empty());
+
+        // Versions of an own clip: nothing is made or sent unasked.
+        let order = json!({ "do": "reel-copies", "id": "r1", "count": 2, "gap": 0 });
+        refused(pane.phone_act(&order, &mut studio));
+        pane.out.profile = Some(Profile {
+            id: "1".into(),
+            name: "me".into(),
+            reels: vec![instagram::Reel {
+                id: "r1".into(),
+                caption: "A quarrel".into(),
+                ..instagram::Reel::default()
+            }],
+        });
+        let state = pane.phone_state(&studio);
+        assert_eq!(state["reels"]["items"][0]["title"], "A quarrel");
+        assert_eq!(state["reels"]["gaps"][0], "5 мин");
+        let order =
+            json!({ "do": "reel-copies", "id": "r1", "count": 2, "gap": 0, "straight": true });
+        // Not before the account is known.
+        refused(pane.phone_act(&order, &mut studio));
+        pane.trying.kept.account = "1".into();
+        pane.trying.kept.account_name = "me".into();
+        let asked = pane.phone_act(&order, &mut studio).expect("an answer");
+        let said = asked["text"].as_str().expect("words");
+        assert!(said.contains("3 копии") && said.contains("5 мин"), "{said}");
+        assert!(pane.trying.preparing.is_none());
+        let ready = trial::ready(&project_of(&pane), &["One", "Two"]);
+        pane.trials_prepared(Ok((ready, None)), &mut studio);
+        let state = pane.phone_state(&studio);
+        let second = state["reels"]["draft"]["rows"][1]["id"].as_u64();
+        assert!(!state.to_string().contains("/private"));
+        refused(pane.phone_act(
+            &json!({ "do": "reel-copies", "id": "r1", "count": 0, "gap": 0 }),
+            &mut studio,
+        ));
+        refused(pane.phone_act(&json!({ "do": "reel-start", "start": 5 }), &mut studio));
+        let later = concat_host::steps::now() + 7200;
+        let order = json!({ "do": "reel-start", "start": later });
+        pane.phone_act(&order, &mut studio).expect("planned");
+        let asked = pane
+            .phone_act(&json!({ "do": "reel-agree" }), &mut studio)
+            .expect("an answer");
+        let said = asked["text"].as_str().expect("words");
+        assert!(said.contains("Начало"), "{said}");
+        let agree = json!({ "do": "reel-agree" });
+        let asked = pane.phone_act(&agree, &mut studio).expect("an answer");
+        let seen = asked["agree"].as_str().expect("asked").to_owned();
+        let order = json!({ "do": "reel-caption", "id": second, "text": "Other" });
+        pane.phone_act(&order, &mut studio).expect("kept");
+        // The yes was to other words.
+        let order = json!({ "do": "reel-agree", "agreed": seen });
+        let asked = pane.phone_act(&order, &mut studio).expect("an answer");
+        assert_ne!(asked["agree"], seen.as_str());
+        assert!(pane.trying.kept.queue.is_empty());
+        let order = json!({ "do": "reel-remove", "id": second });
+        pane.phone_act(&order, &mut studio).expect("removed");
+        pane.phone_act(&json!({ "do": "reel-drop" }), &mut studio)
+            .expect("dropped");
+        assert!(pane.trying.kept.draft.is_none());
+        refused(pane.phone_act(&agree, &mut studio));
+        refused(pane.phone_act(&json!({ "do": "reel-other" }), &mut studio));
 
         // What is about to be sent is told before, with its price.
         let launch = pane
