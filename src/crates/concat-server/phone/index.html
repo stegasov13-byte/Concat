@@ -22,18 +22,28 @@
 <main id="main"></main>
 <div id="foot">
   <div id="steps-foot"></div>
+  <div id="with-it" hidden></div>
   <form id="ask" hidden>
-    <textarea id="words" rows="1" placeholder="Напишите или скажите" aria-label="Сообщение для Claude"></textarea>
+    <button type="button" class="round" data-go="attach" aria-label="Приложить фото"><svg class="ic"><use href="#i-cam"/></svg></button>
+    <textarea id="words" rows="1" placeholder="Написать Claude" aria-label="Сообщение для Claude"></textarea>
     <button type="button" class="round" data-go="voice" data-into="words" aria-label="Сказать голосом"><svg class="ic"><use href="#i-mic"/></svg></button>
     <button type="submit" class="round go" aria-label="Отправить"><svg class="ic"><use href="#i-send"/></svg></button>
   </form>
   <nav id="tabs"></nav>
 </div>
+<div id="form" hidden></div>
 <div id="over" hidden></div>
 <div id="sheet" hidden></div>
 <div id="gone" hidden></div>
 <div id="toast" role="status" hidden></div>
+<input id="file" type="file" accept="image/*" hidden>
 <svg hidden>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h4l2-3h4l2 3h4v11H4zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+  <symbol id="i-dn" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10H9"/></symbol>
   <symbol id="i-trend" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></symbol>
   <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
