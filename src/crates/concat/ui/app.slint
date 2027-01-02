@@ -459,6 +459,7 @@ export component App inherits Window {
     callback export-start();
     callback export-cancel();
     callback export-reveal();
+    callback export-trial();
     callback export-again();
 
     callback settings-closed();
@@ -1017,6 +1018,7 @@ export component App inherits Window {
                     root.make-press(MakeAct.talk-leave, 0);
                 }
                 if (page == 2) { root.make-press(MakeAct.talk-show, 0); }
+                if (page == 4) { root.make-press(MakeAct.mine-show, 0); }
                 root.go-home();
             }
             closed => { root.make-closed(); }
@@ -1185,6 +1187,7 @@ export component App inherits Window {
         begin => { root.export-start(); }
         cancel => { root.export-cancel(); }
         reveal => { root.export-reveal(); }
+        trial => { root.export-trial(); root.go-home(); }
         again => { root.export-again(); }
     }
 
