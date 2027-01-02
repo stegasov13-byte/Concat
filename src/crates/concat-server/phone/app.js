@@ -14,10 +14,10 @@ const go = (name, data = {}) => `data-go="${name}" data-with="${esc(JSON.stringi
 const pic = (name) => (name ? `<img class="i" loading="lazy" alt="" src="/file/${esc(name)}">` : '<div class="ph"></div>');
 
 const KEY = 'tarvelo';
-const TABS = [['trends', 'Тренды', 'trend'], ['films', 'Ролики', 'chat'], ['queue', 'Очередь', 'queue'], ['videos', 'Видео', 'film']];
+const TABS = [['trends', 'Тренды', 'trend'], ['films', 'Ролики', 'chat'], ['queue', 'Очередь', 'queue'], ['videos', 'Видео', 'film'], ['link', 'Ссылка', 'link']];
 /// `room` is a film or a chat that is looked into, `want` the one that is
 /// still being opened on the Mac.
-const at = { tab: 'films', room: false, want: null, kept: false, study: false };
+const at = { tab: 'films', room: false, want: null, kept: false, study: false, link: null };
 const STEP = { story: 0, people: 1, board: 2, voice: 3, video: 4, montage: 5, publish: 6 };
 let state = null;
 let version = '';
@@ -259,8 +259,10 @@ function draw() {
   const moved = place !== at.place;
   at.place = place;
   const low = main.scrollHeight - main.scrollTop - main.clientHeight < 80;
-  const html = { trends: drawTrends, films: drawFilms, queue: drawQueue, videos: drawVideos }[at.tab]();
+  const html = { trends: drawTrends, films: drawFilms, queue: drawQueue, videos: drawVideos, link: drawLink }[at.tab]();
+  const typing = document.activeElement?.id === 'link-field';
   const changed = put(main, html);
+  if (changed && at.tab === 'link') fillLink(typing);
   // The cut and the publishing are at the top, a talk ends at the bottom.
   const talk = inRoom() && (state.chat.view < STEP.montage || state.afar.talk || state.chat.thinking);
   if (talk && changed && (low || moved || main.fresh)) main.scrollTop = main.scrollHeight;
@@ -291,7 +293,7 @@ function drawHead() {
   } else if (at.tab === 'trends' && at.study) {
     html = `<div class="h"><button aria-label="Назад" ${go('leave-study')}>${ic('back')}</button><b class="small">Разбор ролика</b>${air}</div>`;
   } else {
-    html = `<div class="h"><b>${{ films: 'Мои ролики', trends: 'Тренды', queue: 'Очередь', videos: 'Готовые видео' }[at.tab]}</b>${air}</div>`;
+    html = `<div class="h"><b>${{ films: 'Мои ролики', trends: 'Тренды', queue: 'Очередь', videos: 'Готовые видео', link: 'Ссылка' }[at.tab]}</b>${air}</div>`;
   }
   const held = $('head').querySelector('.chips');
   const left = held ? held.scrollLeft : null;
@@ -544,6 +546,75 @@ function drawVideos() {
     <div class="seg"><button class="${at.kept ? '' : 'on'}" ${go('kept', { on: false })}>Проверить ${fresh.length}</button><button class="${at.kept ? 'on' : ''}" ${go('kept', { on: true })}>Принятые ${kept.length}</button></div>
     ${shown.length ? `<div class="grid">${shown.map((video) => `<button ${go('watch-video', { id: video.id })}><video class="i" muted playsinline preload="metadata" src="/file/${esc(video.file)}#t=0.5"></video><div class="t" style="margin-top:7px">${esc(video.name)}</div><div class="s ${video.accepted ? 'g' : 'l'}">${video.seconds ? `${video.seconds} с, ` : ''}${video.accepted ? 'принято' : 'новое'}</div></button>`).join('')}</div>` : `<div class="k m">${at.kept ? 'Принятых видео ещё нет.' : 'Новых видео нет.'}</div>`}
     <div class="m s">Ролик «${esc(state.project)}»</div>`;
+}
+
+// ── a link ──
+
+const megabytes = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1).replace('.', ',')} ГБ` : `${bytes >= 1e7 ? Math.round(bytes / 1e6) : (Math.max(bytes, 1e5) / 1e6).toFixed(1).replace('.', ',')} МБ`);
+
+function drawLink() {
+  const link = state.link;
+  const clip = link.clip;
+  let html = `<form class="k" id="link-form"><input id="link-field" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Вставьте ссылку" aria-label="Ссылка на ролик"><button class="b r wide" ${link.doing ? 'disabled' : ''}>ОК</button></form>`;
+  if (clip) {
+    html += `<div class="k trend"><div class="pic">${pic(clip.picture)}</div><div class="body"><div class="t clamp">${esc(clip.title || 'Ролик без названия')}</div>
+      ${clip.owner ? `<div class="m s">${esc(clip.owner)}</div>` : ''}<div class="m s">${esc([clip.site, clip.seconds && clock(clip.seconds)].filter(Boolean).join(' · '))}</div></div></div>`;
+  }
+  if (link.trouble) html += `<div class="k w">${esc(link.trouble)}</div>`;
+  if (link.doing) {
+    const share = link.doing.share;
+    html += `<div class="k"><div class="row"><div class="t grow">${esc(link.doing.what)}</div>${share ? `<div class="l">${share} %</div>` : ''}</div>
+      <div class="pb ${share ? 'real' : ''}"><i${share ? ` style="width:${share}%"` : ''}></i></div>
+      <button class="b low wide" ${link.doing.stopping ? 'disabled' : ''} ${go('do', { do: 'link-stop' })}>Остановить</button></div>`;
+  } else if (clip) {
+    const wanted = [
+      link.video ? '' : `<button class="b r" ${go('do', { do: 'link-video' })}>Скачать</button>`,
+      link.text === null ? `<button class="b" ${go('do', { do: 'link-text' })}>Транскрибация</button>` : '',
+    ].join('');
+    if (wanted) html += `<div class="row">${wanted}</div>`;
+  }
+  if (link.video) {
+    const video = link.video;
+    html += `<div class="k"><div class="t g">Видео готово</div><div class="m s">MP4 · ${video.width} × ${video.height} · ${megabytes(video.bytes)}</div><a class="b r wide" download href="/file/${esc(video.file)}?save">${ic('save')}В телефон</a></div>`;
+  }
+  if (link.text) html += `<div class="k"><div class="t">Текст ролика</div><div class="pre">${esc(link.text)}</div><button class="b wide" ${go('copy-text')}>Скопировать</button></div>`;
+  if (link.text === '') html += '<div class="k m">В этом ролике не слышно речи.</div>';
+  if (!clip && !link.doing && !link.trouble) html += '<div class="k m s">Подойдёт ролик из Instagram, Facebook или YouTube. Если закрыть страницу, Mac продолжит, а результат останется здесь.</div>';
+  return html;
+}
+
+/// What was typed stays when the rest is drawn anew.
+function fillLink(typing) {
+  const field = $('link-field');
+  field.value = at.link ?? state.link.link;
+  if (typing) field.focus();
+}
+$('main').addEventListener('input', (event) => { if (event.target.id === 'link-field') at.link = event.target.value; });
+$('main').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const link = $('link-field').value.trim();
+  if (!link) { toast('Сначала вставьте ссылку.', true); return; }
+  $('link-field').blur();
+  if (await act({ do: 'link-look', link })) at.link = null;
+});
+
+/// Over plain http, as at home, a browser has no clipboard to write to but
+/// for what is selected.
+async function copied(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* the other way may do */ }
+  const held = document.createElement('textarea');
+  held.value = text;
+  held.readOnly = true;
+  held.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.append(held);
+  held.select();
+  held.setSelectionRange(0, text.length);
+  let done = false;
+  try { done = document.execCommand('copy'); } catch { /* said below */ }
+  held.remove();
+  return done;
 }
 
 // ── the player ──
@@ -827,7 +898,7 @@ async function voice(into) {
 function searchSheet(top, span) {
   const trends = state.trends;
   sheet(`<div class="row"><b class="grow">Новый поиск</b><button aria-label="Закрыть" ${go('close')}>${ic('x')}</button></div>
-    <div><div class="m s" style="margin-bottom:6px">Сколько роликов</div><div class="seg">${trends.tops.map((n, i) => `<button class="${i === top ? 'on' : ''}" ${go('wish', { top: i, span })}>${n}</button>`).join('')}</div></div>
+    <div><div class="m s" style="margin-bottom:6px">Искать роликов, до</div><div class="seg">${trends.tops.map((n, i) => `<button class="${i === top ? 'on' : ''}" ${go('wish', { top: i, span })}>${n}</button>`).join('')}</div></div>
     <div><div class="m s" style="margin-bottom:6px">За какой срок</div><div class="seg">${trends.spans.map((name, i) => `<button class="${i === span ? 'on' : ''}" ${go('wish', { top, span: i })}>${esc(name)}</button>`).join('')}</div></div>
     <button class="b r wide" ${go('price', { top, span })}>Дальше</button>`);
 }
@@ -942,7 +1013,7 @@ const GO = {
     if (!(await act({ do: 'wish', top, span }))) return;
     let trends;
     try { trends = (await call('/api/state?v=')).state.trends; } catch { toast('Mac не ответил.', true); return; }
-    sheet(`<b>Поиск платный</b><div class="price"><div>до ${esc(trends.price)} $</div><div class="m s">${trends.tops[trends.top]} роликов, ${esc(trends.spans[trends.span]).toLowerCase()}</div></div>
+    sheet(`<b>Поиск платный</b><div class="price"><div>до ${esc(trends.price)} $</div><div class="m s">до ${trends.tops[trends.top]} роликов, ${esc(trends.spans[trends.span]).toLowerCase()}</div></div>
       <div class="m">В этом месяце потрачено ${esc(trends.spent)} $ из ${esc(trends.limit)} $.</div>
       <div class="row"><button class="b" ${go('close')}>Отмена</button><button class="b r" ${go('find', { agreed: trends.price })}>Искать</button></div>`);
   },
@@ -960,6 +1031,7 @@ const GO = {
   'watch-trend': ({ i }) => watchTrend(i),
   'watch-video': ({ id }) => watchVideo(id),
   'stop-watching': stopWatching,
+  'copy-text': async () => { if (await copied(state.link.text)) toast('Текст скопирован.'); else toast('Не получилось. Выделите текст пальцем.', true); },
   kept: ({ on }) => { at.kept = on; draw(); },
   keep: async ({ id }) => { const file = watched?.file; if (await act({ do: 'keep', id, file })) { stopWatching(); toast('Принято.'); } },
   unkeep: async ({ id }) => { if (await act({ do: 'unkeep', id })) stopWatching(); },

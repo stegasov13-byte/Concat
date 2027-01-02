@@ -174,3 +174,4 @@ a.b.r { color: var(--ink); }
 #toast { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 10px); z-index: 7; background: #26262bf5; border-radius: 14px; padding: 12px 15px; font-size: 14.5px; box-shadow: 0 6px 24px #000a; overflow-wrap: anywhere; max-height: 40dvh; overflow-y: auto; }
 #toast.bad { border: 1px solid #8a6414; }
 @media (min-width: 700px) { main, #head, #steps-foot, #ask { width: 100%; max-width: 720px; margin-left: auto; margin-right: auto; } #sheet { justify-content: center; } #sheet > div { max-width: 560px; } }
+#link-field { width: 100%; background: var(--raised); border-radius: 13px; padding: 13px 14px; font-size: 16px; }
