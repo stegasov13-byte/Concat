@@ -27,8 +27,12 @@ fn base() -> String {
 
 /// Reads the clips of Instagram's own trending topics.
 const TRENDING: &str = "s_actors~instagram-trending-reels";
-/// Looks clips up by what they are about, and knows which of them Instagram
-/// says were made with AI. What its filters leave out costs nothing.
+/// Looks clips up by what they are about. Instagram lists few for a word and
+/// mostly old ones; this one goes on to what those who made them published
+/// since. What its filters leave out costs nothing.
+const WORDS: &str = "deepmine~instagram-reels-search";
+/// The same, and knows which of them Instagram says were made with AI. It
+/// gives up early when its filters leave nothing.
 const SEARCH: &str = "automation_craft~instagram-search-scraper";
 /// Reads a channel's clips, and how many follow it. Instagram lists them by
 /// day alone, so the strongest are only known once all were read.
@@ -42,6 +46,7 @@ const SHARES: &str = "data-slayer~instagram-profile-reels";
 /// What Apify takes in dollars without a subscription, which is the most:
 /// for a clip from each of them.
 const TRENDING_EACH: f64 = 0.00064;
+const WORDS_EACH: f64 = 0.00065;
 const SEARCH_EACH: f64 = 0.00051;
 /// For a word that brought anything, and for starting it.
 const WORD_EACH: f64 = 0.00042;
@@ -55,23 +60,29 @@ const START: f64 = 0.006;
 /// Apify starts nothing for less.
 const LEAST: f64 = 0.01;
 
-/// What is looked up, in the languages most is published in. One run is over
-/// early when too many words after another bring nothing, so there are
-/// several, and what brings most stands first.
-const WITH_AI: [&str; 30] = [
+/// What is looked up, in the languages most is published in. A run is over
+/// once it brought as much as it may, so there are several, and what brings
+/// most stands first.
+const WITH_AI: &[&str] = &[
     "ai video",
     "ai animation",
     "ai film",
+    "ki video",
     "ai generated",
     "ai art",
+    "ki film",
     "ai short film",
     "made with ai",
+    "video ia",
     "ai story",
     "ai cat",
+    "нейросеть",
     "ai funny",
     "ai movie",
+    "inteligencia artificial",
     "ai character",
     "veo 3",
+    "ии видео",
     "sora",
     "kling ai",
     "seedance",
@@ -83,14 +94,8 @@ const WITH_AI: [&str; 30] = [
     "ai horror",
     "ai baby",
     "ai music video",
-    "ki video",
-    "ki film",
-    "video ia",
-    "inteligencia artificial",
-    "нейросеть",
-    "ии видео",
 ];
-const ABOUT_LIFE: [&str; 30] = [
+const ABOUT_LIFE: &[&str] = &[
     "funny",
     "comedy",
     "skit",
@@ -111,18 +116,8 @@ const ABOUT_LIFE: [&str; 30] = [
     "drama",
     "sad story",
     "motivation",
-    "humor",
-    "comedia",
-    "lustig",
-    "beziehung",
-    "liebe",
-    "юмор",
-    "отношения",
-    "amor",
-    "humour",
-    "komedi",
 ];
-const ABOUT_FILM: [&str; 30] = [
+const ABOUT_FILM: &[&str] = &[
     "animation",
     "cartoon",
     "3d animation",
@@ -145,14 +140,32 @@ const ABOUT_FILM: [&str; 30] = [
     "magic",
     "funny commercial",
     "creative ad",
+];
+/// What the two before are called where no English is spoken. On their own, or
+/// the English ones would use up what a run may bring.
+const ABROAD: &[&str] = &[
+    "beziehung",
     "kurzfilm",
-    "zeichentrick",
-    "werbung",
+    "отношения",
+    "comedia",
+    "liebe",
     "мультик",
+    "amor",
+    "lustig",
+    "юмор",
+    "humour",
+    "familie",
     "короткометражка",
+    "humor",
+    "freundschaft",
     "cortometraje",
+    "alltag",
+    "komedi",
+    "zeichentrick",
     "dessin animé",
+    "werbung",
     "animação",
+    "kindheit",
 ];
 /// Out of how many days the clips may be: today, two days, a week.
 pub const SPANS: [i64; 3] = [1, 2, 7];
@@ -178,15 +191,17 @@ pub struct Search {
 /// How much is looked for, for a list of so many trends: fewer of them need
 /// fewer to choose from, and each that is read costs.
 struct Reach {
-    /// The words of each run, how many clips a word may bring, and how many
-    /// the run.
-    runs: [(&'static [&'static str], usize, usize); 3],
+    /// Each run: who looks, for which words, how many clips a word may
+    /// bring, and how many the run.
+    runs: Vec<(&'static str, &'static [&'static str], usize, usize)>,
     /// Asked for of the whole world's topics, where nobody is told what was
     /// made with AI.
     trending: usize,
-    /// How many Claude chooses from, and how many of them at most were
-    /// looked up as made with AI.
+    /// How many Claude chooses from, how many of them at most were looked up
+    /// as made with AI, and how many at most by any word: the topics are
+    /// mostly sport, seen by more than anything else.
     pool: usize,
+    with_ai: usize,
     looked_up: usize,
 }
 
@@ -195,20 +210,29 @@ impl Reach {
         let top = top.clamp(TOPS[0], TOPS[3]);
         let pool = 10 + 2 * top;
         let share = |whole: usize| (whole * top / TOPS[3]).max(10);
-        let (ai, others) = if marked {
-            ((3, 70), (1, 25))
+        let runs = if marked {
+            vec![
+                (SEARCH, WITH_AI, 3, share(70)),
+                (SEARCH, ABOUT_FILM, 1, share(20)),
+                (SEARCH, ABOUT_LIFE, 1, share(15)),
+                (SEARCH, ABROAD, 1, share(15)),
+            ]
         } else {
-            ((2, 45), (2, 30))
+            vec![
+                (WORDS, WITH_AI, 4, share(45)),
+                (WORDS, ABOUT_FILM, 3, share(30)),
+                (WORDS, ABOUT_LIFE, 3, share(30)),
+                (WORDS, ABROAD, 3, share(30)),
+                // For the mark the others do not know.
+                (SEARCH, WITH_AI, 1, share(25)),
+            ]
         };
         Reach {
-            runs: [
-                (&WITH_AI, ai.0, share(ai.1)),
-                (&ABOUT_FILM, others.0, share(others.1)),
-                (&ABOUT_LIFE, others.0, share(others.1)),
-            ],
+            runs,
             trending: if marked { 0 } else { share(30) },
             pool,
-            looked_up: pool * 7 / 10,
+            with_ai: if marked { pool } else { pool / 2 },
+            looked_up: pool * 9 / 10,
         }
     }
 
@@ -217,13 +241,23 @@ impl Reach {
         let words: f64 = self
             .runs
             .iter()
-            .map(|(words, _, most)| word_price(words.len(), *most))
+            .map(|(actor, words, _, most)| run_price(actor, words.len(), *most))
             .sum();
         let topics = match self.trending {
             0 => 0.0,
             most => price(most, TRENDING_EACH),
         };
         words + topics
+    }
+}
+
+/// What `actor` takes at most for looking up so many `words`.
+fn run_price(actor: &str, words: usize, clips: usize) -> f64 {
+    if actor == SEARCH {
+        word_price(words, clips)
+    } else {
+        // It takes nothing for starting.
+        (clips as f64 * WORDS_EACH).max(LEAST)
     }
 }
 
@@ -695,6 +729,9 @@ pub struct Outcome<T> {
     pub cost: f64,
     /// It came to its end, rather than to the end of the money.
     pub whole: bool,
+    /// Nothing came of any word looked up, so what there is are only the
+    /// topics of the day.
+    pub wordless: bool,
 }
 
 impl<T> Outcome<T> {
@@ -703,6 +740,7 @@ impl<T> Outcome<T> {
             found: Err(error),
             cost,
             whole: false,
+            wordless: false,
         }
     }
 }
@@ -767,6 +805,14 @@ fn run(
         }
     }
     let cost = charged(&state).map_or(most, |cost| cost.min(most));
+    // Why there is little or nothing, it says here alone.
+    let told: String = state["statusMessage"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(400)
+        .collect();
+    log::info!("trends: {actor}: {} for {cost:.4}: {told}", state["status"]);
     if stopped {
         return Outcome::none(TrendError::Cancelled, cost);
     }
@@ -791,6 +837,7 @@ fn run(
         }),
         cost,
         whole: state["status"] == "SUCCEEDED" && cost + 0.002 < most,
+        wordless: false,
     }
 }
 
@@ -807,6 +854,7 @@ fn clips(out: Outcome<Vec<Value>>) -> Outcome<Vec<Clip>> {
         }),
         cost: out.cost,
         whole: out.whole,
+        wordless: out.wordless,
     }
 }
 
@@ -1002,19 +1050,37 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
     let mut asked: Vec<(&str, Value, f64)> = reach
         .runs
         .iter()
-        .map(|(words, of_each, most)| {
-            let input = json!({
-                "searchTypes": ["reels"],
-                "keywords": words,
-                "maxResultsPerKeyword": of_each,
-                "maxResults": most,
-                "sortBy": "mostPlayed",
-                "postedSince": begins,
-                "minPlays": search.least,
-                "includeDetails": true,
-                "maxRunSeconds": 900,
-            });
-            (SEARCH, input, word_price(words.len(), *most))
+        .map(|(actor, words, of_each, most)| {
+            let input = if *actor == SEARCH {
+                json!({
+                    "searchTypes": ["reels"],
+                    "keywords": words,
+                    "maxResultsPerKeyword": of_each,
+                    "maxResults": most,
+                    "sortBy": "mostPlayed",
+                    "postedSince": begins,
+                    "minPlays": search.least,
+                    "includeDetails": true,
+                    // Without these hardly anything is of this week.
+                    "includeCreatorReels": true,
+                    "maxReelsPerCreator": OF_ONE,
+                    "maxRunSeconds": 900,
+                })
+            } else {
+                json!({
+                    "keywords": words,
+                    "maxResultsPerKeyword": of_each,
+                    "maxResults": most,
+                    "sortBy": "most_viewed",
+                    "maxAgeDays": search.days,
+                    "minPlays": search.least,
+                    "searchCreatorReels": true,
+                    // Few who make a funny clip write "funny" under it. What
+                    // is said to be made with AI should say so.
+                    "requireKeywordMatch": *words == WITH_AI,
+                })
+            };
+            (*actor, input, run_price(actor, words.len(), *most))
         })
         .collect();
     if reach.trending > 0 {
@@ -1050,8 +1116,8 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
     });
     let cost = came.iter().map(|one| one.cost).sum();
     let whole = came.iter().all(|one| one.whole);
-    let mut with_ai = Vec::new();
-    let mut others = Vec::new();
+    let (mut with_ai, mut by_word, mut topics) = (Vec::new(), Vec::new(), Vec::new());
+    let mut labelled = std::collections::HashSet::new();
     let mut wrong: Option<TrendError> = None;
     for (at, one) in came.into_iter().enumerate() {
         match one.found {
@@ -1064,10 +1130,15 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
                     {
                         continue;
                     }
-                    if clip.ai || at == 0 {
-                        with_ai.push(clip);
-                    } else {
-                        others.push(clip);
+                    if clip.ai {
+                        labelled.insert(code(&clip.link).to_owned());
+                    }
+                    match reach.runs.get(at) {
+                        None => topics.push(clip),
+                        Some((_, words, ..)) if clip.ai || *words == WITH_AI => {
+                            with_ai.push(clip);
+                        }
+                        Some(_) => by_word.push(clip),
                     }
                 }
             }
@@ -1081,17 +1152,23 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
         }
     }
     let stopped = wrong == Some(TrendError::Cancelled);
-    let first = if search.marked {
-        reach.pool
-    } else {
-        reach.looked_up
-    };
-    let mut found = best(
-        others,
-        &begins,
-        reach.pool,
-        best(with_ai, &begins, first, Vec::new()),
+    let wordless = with_ai.is_empty() && by_word.is_empty();
+    log::info!(
+        "trends: {} with ai, {} by other words, {} of the topics are left",
+        with_ai.len(),
+        by_word.len(),
+        topics.len()
     );
+    let mut found = best(with_ai.clone(), &begins, reach.with_ai, Vec::new());
+    found = best(by_word.clone(), &begins, reach.looked_up, found);
+    found = best(topics, &begins, reach.pool, found);
+    // Where one of them had little, the others fill up.
+    with_ai.append(&mut by_word);
+    found = best(with_ai, &begins, reach.pool, found);
+    for clip in &mut found {
+        // Only one of those asked knows, and another may have brought it.
+        clip.ai |= labelled.contains(code(&clip.link));
+    }
     found.sort_by_key(|clip| std::cmp::Reverse(clip.views.unwrap_or(0)));
     Outcome {
         found: if stopped {
@@ -1106,6 +1183,7 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
         },
         cost,
         whole,
+        wordless,
     }
 }
 
@@ -1234,7 +1312,12 @@ pub fn channel(key: &str, name: &str, wish: &Wish, cancel: &AtomicBool) -> Outco
             average: usual,
         }
     });
-    Outcome { found, cost, whole }
+    Outcome {
+        found,
+        cost,
+        whole,
+        wordless: false,
+    }
 }
 
 /// What came of reading several channels.
@@ -1619,6 +1702,7 @@ mod tests {
             found: Ok(rows),
             cost: 0.01,
             whole: true,
+            wordless: false,
         }
     }
 
@@ -1653,14 +1737,19 @@ mod tests {
         let owners: Vec<&str> = found.iter().map(|clip| clip.owner.as_str()).collect();
         assert_eq!(owners, ["b", "du", "a"]);
         assert!(found[2].ai && !found[0].ai);
-        assert!((out.cost - 0.04).abs() < 1e-9);
+        assert!((out.cost - 0.06).abs() < 1e-9);
+        assert!(!out.wordless);
         let asked = asked.into_inner().expect("asked");
-        assert_eq!(asked.len(), 4);
+        assert_eq!(asked.len(), 6);
         for (actor, input, most) in &asked {
             assert_eq!(input["minPlays"], 300_000);
             assert!(*most < 0.06);
             if actor == SEARCH {
                 assert_eq!(input["postedSince"], days_ago(7));
+                assert_eq!(input["includeCreatorReels"], true);
+            } else if actor == WORDS {
+                assert_eq!(input["maxAgeDays"], 7);
+                assert_eq!(input["searchCreatorReels"], true);
             }
         }
     }
@@ -1700,7 +1789,45 @@ mod tests {
                 Outcome::none(TrendError::Failed("away".into()), 0.0)
             }
         });
+        assert!(out.wordless);
         assert_eq!(out.found.map(|found| found.len()), Ok(1));
+    }
+
+    #[test]
+    fn sport_seen_by_millions_leaves_room_for_what_was_looked_up() {
+        let day = today();
+        let search = Trends::default().search();
+        let many = |name: &str, views: u64| {
+            (0..60)
+                .map(|at| row(&format!("{name}{at}"), &day, views, Value::Null))
+                .collect()
+        };
+        let out = look_up(&search, &|actor, input, _| {
+            brought(match input["keywords"][0].as_str() {
+                _ if actor == TRENDING => many("sport", 9_000_000),
+                Some("beziehung") => many("liebe", 350_000),
+                _ => Vec::new(),
+            })
+        });
+        let found = out.found.expect("clips");
+        let of = |name: &str| found.iter().filter(|c| c.owner.starts_with(name)).count();
+        assert_eq!((of("liebe"), of("sport")), (45, 5));
+    }
+
+    #[test]
+    fn the_mark_is_kept_whoever_brought_the_clip() {
+        let day = today();
+        let search = Trends::default().search();
+        let out = look_up(&search, &|actor, _, _| {
+            let label = if actor == SEARCH {
+                json!("AI info")
+            } else {
+                Value::Null
+            };
+            brought(vec![row("a", &day, 400_000, label)])
+        });
+        let found = out.found.expect("clips");
+        assert!(found.len() == 1 && found[0].ai);
     }
 
     #[test]

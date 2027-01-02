@@ -236,6 +236,8 @@ pub struct MakePane {
     talks: PathBuf,
     talk: Option<PathBuf>,
     talking: bool,
+    /// The chat that goes if the person says so.
+    dropping: Option<PathBuf>,
     /// The list of skills for the chat is open, and what is looked for.
     picking: bool,
     skill_query: String,
@@ -883,6 +885,9 @@ impl MakePane {
             | MakeAct::TalkLeave
             | MakeAct::TalkNew
             | MakeAct::TalkOpen
+            | MakeAct::TalkAsk
+            | MakeAct::TalkDrop
+            | MakeAct::TalkKeep
             | MakeAct::BackToFilm
             | MakeAct::SkillsPick
             | MakeAct::SkillTick

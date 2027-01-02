@@ -932,3 +932,83 @@ export component Field inherits Rectangle {
         font-size: Theme.fs;
     }
 }
+
+// One of the two answers of `Sure`.
+component SureAnswer inherits Rectangle {
+    in property <string> label;
+    in property <bool> yes;
+    callback clicked();
+
+    height: 25px;
+    min-width: Math.min(words.preferred-width + 20px, 120px);
+    border-radius: 7px;
+    border-width: root.yes ? 0px : 1px;
+    border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    background: root.yes ? (touch.has-hover ? Theme.danger.darker(12%) : Theme.danger) : Theme.field;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    words := Text {
+        x: 6px;
+        width: parent.width - 12px;
+        height: parent.height;
+        text: root.label;
+        color: root.yes ? Theme.on-scrim : Theme.fg;
+        font-size: Theme.fs-sm;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Asked in a row's own place before what it stands for goes.
+export component Sure inherits Rectangle {
+    in property <string> question;
+    /// What becomes of it, under the question.
+    in property <string> note;
+    in property <string> answer;
+    callback yes();
+    callback no();
+
+    // What lies under it is not pressed through it.
+    TouchArea { }
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        Text {
+            text: root.question;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 600;
+            overflow: elide;
+            min-width: 0px;
+        }
+        if root.note != "": Text {
+            text: root.note;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            overflow: elide;
+            min-width: 0px;
+        }
+        HorizontalLayout {
+            alignment: start;
+            padding-top: 3px;
+            spacing: 6px;
+            SureAnswer {
+                yes: true;
+                label: root.answer;
+                clicked => { root.yes(); }
+            }
+            SureAnswer {
+                label: I18n.t("common.no");
+                clicked => { root.no(); }
+            }
+        }
+    }
+}

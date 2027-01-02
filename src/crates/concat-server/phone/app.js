@@ -1013,5 +1013,20 @@ $('ask').addEventListener('submit', async (event) => {
   if (await act({ do: 'ask', text, photos: names })) { box.value = ''; sent = []; grow(box); draw(); }
 });
 
+/// On the iPhone's home screen the page begins under the clock, but is told a
+/// height without the clock's: as much stays empty below the tabs.
+function fill() {
+  const page = document.documentElement.style;
+  const clock = parseFloat(getComputedStyle($('head')).paddingTop) - 12;
+  const upright = window.matchMedia('(orientation: portrait)').matches;
+  const less = window.screen.height - window.innerHeight;
+  const short = navigator.standalone === true && upright && clock > 0 && less > 0 && less <= clock + 2;
+  if (short) page.setProperty('--full', `${window.screen.height}px`);
+  else if (!upright || less <= 0) page.removeProperty('--full');
+}
+fill();
+window.addEventListener('resize', fill);
+window.addEventListener('pageshow', fill);
+
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 enter();

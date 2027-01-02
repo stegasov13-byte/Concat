@@ -406,6 +406,41 @@ impl MakePane {
         }
     }
 
+    /// Throws the chat in `folder` away, and what Claude is still to answer
+    /// in it. The newest of the others takes its place on screen.
+    fn drop_talk(&mut self, folder: &Path) -> std::io::Result<()> {
+        // Nothing but a chat of ours.
+        if folder.parent() != Some(self.talks.as_path()) {
+            return Ok(());
+        }
+        let shown = self.project.is_none() && self.talk.as_deref() == Some(folder);
+        if shown {
+            self.leave_chat();
+            self.steps = Steps::default();
+            self.view = 0;
+            self.talk = None;
+        }
+        self.away.retain(|away| {
+            let its = away.folder == folder;
+            if its {
+                away.cancel
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            !its
+        });
+        self.drafts.remove(folder);
+        let gone = match std::fs::remove_dir_all(folder) {
+            // One nothing was said in yet was never written.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        };
+        look_again(folder);
+        if shown {
+            self.resume_talk();
+        }
+        gone
+    }
+
     pub(super) fn press_talk(&mut self, act: MakeAct, at: usize, studio: &mut Studio) {
         match act {
             MakeAct::TalkShow => {
@@ -415,7 +450,10 @@ impl MakePane {
                     self.show_talk(newest, studio);
                 }
             }
-            MakeAct::TalkLeave => self.talking = false,
+            MakeAct::TalkLeave => {
+                self.talking = false;
+                self.dropping = None;
+            }
             MakeAct::BackToFilm => {
                 if let Some(folder) = self.left().cloned() {
                     studio.handle(Msg::Start(StartMsg::OpenRecent(
@@ -437,6 +475,18 @@ impl MakePane {
                 let found = self.talks().into_iter().nth(at);
                 if let Some((folder, _)) = found {
                     self.show_talk(Some(folder), studio);
+                }
+            }
+            // By its folder: the list may move while it is asked.
+            MakeAct::TalkAsk => {
+                self.dropping = self.talks().into_iter().nth(at).map(|(folder, _)| folder);
+            }
+            MakeAct::TalkKeep => self.dropping = None,
+            MakeAct::TalkDrop => {
+                if let Some(folder) = self.dropping.take()
+                    && let Err(error) = self.drop_talk(&folder)
+                {
+                    studio.notify(&tf("scene.fileFailed", &[&error]), true);
                 }
             }
             MakeAct::SkillsPick => {
@@ -553,6 +603,36 @@ mod tests {
         assert_eq!(line("## Hallo\n**du** da", 90), "Hallo du da");
         assert_eq!(line("eins zwei drei", 9), "eins zwei…");
         assert_eq!(line("", 9), "");
+    }
+
+    #[test]
+    fn a_chat_goes_with_its_question_and_the_others_stay() {
+        let talks = std::env::temp_dir().join(format!("tarvelo-talks-{}", std::process::id()));
+        let (one, two) = (talks.join("1"), talks.join("2"));
+        for folder in [&one, &two] {
+            std::fs::create_dir_all(folder).expect("a folder");
+            Steps::default().save(folder).expect("a chat");
+        }
+        let mut pane = MakePane {
+            talks: talks.clone(),
+            talk: Some(one.clone()),
+            talking: true,
+            ..MakePane::default()
+        };
+        pane.next_run();
+        let cancel: Arc<AtomicBool> = Arc::default();
+        pane.thinking = Some(Arc::clone(&cancel));
+        pane.drop_talk(&one).expect("gone");
+        assert!(!one.exists() && two.is_dir());
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(pane.talk.is_none() && pane.away.is_empty() && pane.thinking.is_none());
+        // What is no chat of ours is left alone.
+        pane.drop_talk(&talks).expect("nothing");
+        pane.drop_talk(&two.join("inside")).expect("nothing");
+        assert!(two.is_dir());
+        // One that is there no more is no trouble.
+        pane.drop_talk(&one).expect("nothing");
+        std::fs::remove_dir_all(&talks).expect("tidied");
     }
 
     #[test]
