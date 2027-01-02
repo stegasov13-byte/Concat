@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// The person's own Instagram, the larger half of a wide launch screen: how
+// it does, all of their clips, and the trial reels, each behind a tab.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+import { PaneScroll } from "../workspace/pane.slint";
+import { SceneSegments, Words } from "scene.slint";
+import {
+    MakeAct, MakeData, MakeField, MakeMineRow, MakePick, MakeReelRow, Moving
+} from "make-parts.slint";
+import { Card, Line, Poster, TrialTab } from "trials.slint";
+
+component Number inherits Card {
+    in property <string> number;
+    in property <string> name;
+    in property <string> note;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+        alignment: start;
+        Line { text: root.number; font-size: 21px; font-weight: 700; }
+        Words { text: root.name; font-size: Theme.fs-sm; }
+        Words { text: root.note; font-size: Theme.fs-sm; color: Theme.accent; }
+    }
+}
+
+component Best inherits Card {
+    in property <MakeMineRow> reel;
+    callback press(act: MakeAct, row: int);
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        Poster {
+            width: 72px;
+            height: 122px;
+            source: root.reel.shown;
+            pressed => { root.press(MakeAct.out-open, root.reel.at); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 5px;
+            Words { text: root.reel.title; color: Theme.fg; font-weight: 600; }
+            Words { text: root.reel.note; font-size: Theme.fs-sm; }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    label: I18n.t("mine.copies");
+                    clicked => { root.press(MakeAct.mine-copies, root.reel.at); }
+                }
+            }
+        }
+    }
+}
+
+component Overview inherits VerticalLayout {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback chose(pick: MakePick, index: int);
+    property <[string]> names: [
+        I18n.t("mine.nameViews"),
+        I18n.t("mine.nameWatched"),
+        I18n.t("mine.nameSkipped"),
+        I18n.t("mine.nameShares"),
+    ];
+    spacing: 13px;
+    alignment: start;
+
+    if root.data.reels-read: HorizontalLayout {
+        spacing: 12px;
+        for number[at] in root.data.mine-numbers: Number {
+            number: number;
+            name: root.names[at];
+            note: root.data.mine-notes[at];
+        }
+    }
+    Card {
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Icon { glyph: Glyph.send; size: 18px; tint: Theme.accent; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Line { text: I18n.t("trial.title"); font-size: 14px; font-weight: 600; }
+                Words { text: root.data.trial-news; font-size: Theme.fs-sm; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    primary: true;
+                    label: I18n.t("mine.toTrials");
+                    clicked => { root.chose(MakePick.mine-tab, 2); }
+                }
+            }
+        }
+    }
+    if root.data.mine-best.length > 0: Line {
+        text: I18n.t("mine.best");
+        font-size: 14px;
+        font-weight: 600;
+    }
+    if root.data.mine-best.length > 0: HorizontalLayout {
+        spacing: 12px;
+        for reel in root.data.mine-best: Best {
+            reel: reel;
+            press(act, row) => { root.press(act, row); }
+        }
+    }
+    if root.data.reels.length > 0: Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 9px;
+            Line { text: I18n.t("mine.advice"); font-size: 14px; font-weight: 600; }
+            if root.data.mine-summary == "" && !root.data.mine-studying: Words {
+                text: I18n.t("mine.adviceHint");
+            }
+            if root.data.mine-summary != "": Words { text: root.data.mine-summary; color: Theme.fg; }
+            if root.data.mine-works != "": Line { text: I18n.t("trends.works"); font-weight: 600; }
+            if root.data.mine-works != "": Words { text: root.data.mine-works; color: Theme.fg; }
+            if root.data.mine-ideas != "": Line { text: I18n.t("mine.next"); font-weight: 600; }
+            if root.data.mine-ideas != "": Words { text: root.data.mine-ideas; color: Theme.fg; }
+            if root.data.mine-studying: Words { text: I18n.t("trends.studying"); }
+            if root.data.mine-studying: Moving { }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button {
+                    label: root.data.mine-summary == "" ? I18n.t("mine.study") : I18n.t("mine.studyAgain");
+                    enabled: !root.data.mine-studying;
+                    clicked => { root.press(MakeAct.mine-study, 0); }
+                }
+                Button {
+                    label: I18n.t("make.table");
+                    clicked => { root.press(MakeAct.out-table, 0); }
+                }
+            }
+        }
+    }
+}
+
+component ReelLine inherits Card {
+    in property <MakeReelRow> reel;
+    in property <int> at;
+    callback press(act: MakeAct, row: int);
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 12px;
+        Poster {
+            width: 50px;
+            height: 84px;
+            source: root.reel.shown;
+            pressed => { root.press(MakeAct.out-open, root.at); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Line { text: root.reel.caption; font-weight: 600; }
+            Line { text: root.reel.when; color: Theme.fg-muted; font-size: Theme.fs-sm; }
+            Words { text: root.reel.numbers; font-size: Theme.fs-sm; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                Button {
+                    label: I18n.t("mine.copies");
+                    clicked => { root.press(MakeAct.mine-copies, root.at); }
+                }
+                Button {
+                    glyph: Glyph.link;
+                    square: true;
+                    label: I18n.t("make.openReel");
+                    clicked => { root.press(MakeAct.out-open, root.at); }
+                }
+            }
+        }
+    }
+}
+
+component Tab inherits Rectangle {
+    in property <string> label;
+    in property <bool> chosen;
+    callback clicked();
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    height: 32px;
+    border-radius: 8px;
+    background: root.chosen ? Theme.accent.with-alpha(0.25)
+        : touch.has-hover ? Theme.launch-raised : Colors.transparent;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-item-selected: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        color: root.chosen ? Theme.fg : Theme.fg-muted;
+        font-size: Theme.fs;
+        font-weight: root.chosen ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MinePanel inherits Rectangle {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+    property <bool> known: root.data.trial-account != "" && !root.data.mine-none;
+
+    border-radius: 18px;
+    background: Theme.launch-panel;
+    clip: true;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 13px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: Theme.accent.with-alpha(0.2);
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        glyph: Glyph.instagram;
+                        size: 20px;
+                        tint: Theme.accent;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                padding-left: 4px;
+                Line { text: I18n.t("mine.title"); font-size: 18px; font-weight: 700; }
+                Line {
+                    text: root.data.mine-doing != "" ? root.data.mine-doing
+                        : root.data.trial-checking ? I18n.t("trial.checking")
+                        : root.known ? I18n.t1("make.connectedAs", root.data.trial-account)
+                        : root.data.mine-none ? I18n.t("mine.none") : I18n.t("make.notLooked");
+                    color: root.known && root.data.mine-doing == "" ? Theme.green : Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if root.known: Button {
+                        label: I18n.t("mine.change");
+                        clicked => { root.press(MakeAct.mine-accounts, 0); }
+                    }
+                    if !root.known: Button {
+                        primary: true;
+                        label: I18n.t("mine.connect");
+                        enabled: !root.data.mine-connecting;
+                        clicked => { root.press(MakeAct.mine-connect, 0); }
+                    }
+                    Button {
+                        glyph: Glyph.reset;
+                        label: I18n.t("mine.refresh");
+                        enabled: !root.data.out-busy;
+                        clicked => { root.press(MakeAct.out-load, 0); }
+                    }
+                }
+            }
+        }
+        if root.data.mine-doing != "": Moving { }
+
+        if root.data.mine-choosing: Card {
+            VerticalLayout {
+                padding: 14px;
+                spacing: 9px;
+                if root.data.trial-checking: Words { text: I18n.t("trial.checking"); }
+                for name[at] in root.data.mine-accounts: HorizontalLayout {
+                    spacing: 8px;
+                    Line { horizontal-stretch: 1; text: name; font-weight: 600; }
+                    if name != root.data.trial-account: Button {
+                        label: I18n.t("mine.take");
+                        enabled: !root.data.trial-checking;
+                        clicked => { root.press(MakeAct.mine-account, at); }
+                    }
+                    if name == root.data.trial-account: Text {
+                        text: I18n.t("mine.taken");
+                        color: Theme.green;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                    }
+                }
+                Words { text: I18n.t("mine.otherHint"); font-size: Theme.fs-sm; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    Button {
+                        label: I18n.t("mine.connectOther");
+                        enabled: !root.data.mine-connecting;
+                        clicked => { root.press(MakeAct.mine-connect, 0); }
+                    }
+                    Button {
+                        ghost: true;
+                        label: I18n.t("common.close");
+                        clicked => { root.press(MakeAct.mine-accounts, 0); }
+                    }
+                }
+            }
+        }
+
+        Card {
+            height: 40px;
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                for name[at] in [I18n.t("trends.overview"), I18n.t("mine.clipsTab"), I18n.t("trial.title")]: Tab {
+                    label: name;
+                    chosen: root.data.mine-tab == at;
+                    clicked => { root.chose(MakePick.mine-tab, at); }
+                }
+            }
+        }
+
+        if root.data.mine-tab == 0: PaneScroll {
+            vertical-stretch: 1;
+            Overview {
+                data: root.data;
+                press(act, row) => { root.press(act, row); }
+                chose(pick, index) => { root.chose(pick, index); }
+            }
+        }
+        if root.data.mine-tab == 1: PaneScroll {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 8px;
+                alignment: start;
+                if root.data.reels.length == 0: Words { text: I18n.t("mine.noClips"); }
+                for reel[at] in root.data.reels: ReelLine {
+                    reel: reel;
+                    at: at;
+                    press(act, row) => { root.press(act, row); }
+                }
+            }
+        }
+        if root.data.mine-tab == 2: TrialTab {
+            vertical-stretch: 1;
+            data: root.data;
+            wide: root.width >= 700px;
+            press(act, row) => { root.press(act, row); }
+            edited(field, text) => { root.edited(field, text); }
+            chose(pick, index) => { root.chose(pick, index); }
+        }
+    }
+}

@@ -92,6 +92,20 @@ component TrendRow inherits SceneRow {
                     label: I18n.t("trends.repeat");
                     clicked => { root.press(MakeAct.trends-repeat, root.at); }
                 }
+                Button {
+                    primary: root.reel.taste > 0;
+                    glyph: root.reel.taste > 0 ? Glyph.heart : Glyph.mask-heart;
+                    square: true;
+                    label: I18n.t("trends.like");
+                    clicked => { root.press(MakeAct.trends-like, root.at); }
+                }
+                Button {
+                    primary: root.reel.taste < 0;
+                    glyph: Glyph.thumb-down;
+                    square: true;
+                    label: root.reel.taste < 0 ? I18n.t("trends.unhide") : I18n.t("trends.hide");
+                    clicked => { root.press(MakeAct.trends-hide, root.at); }
+                }
             }
         }
     }
@@ -473,6 +487,182 @@ component Sieve inherits Rectangle {
     }
 }
 
+// One of the choices of what is shown, with how many clips there are.
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <string> number;
+    in property <Glyph> glyph;
+    in property <brush> tint: Theme.fg;
+    in property <bool> chosen;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    background: root.chosen ? Theme.accent : touch.has-hover ? Theme.field-hover : Theme.field;
+    accessible-role: button;
+    accessible-label: root.label + " " + root.number;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        if root.glyph != Glyph.none: VerticalLayout {
+            alignment: center;
+            Icon { glyph: root.glyph; size: 14px; tint: root.chosen ? Theme.on-accent : root.tint; }
+        }
+        Text {
+            text: root.label;
+            color: root.chosen ? Theme.on-accent : Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if root.number != "": Text {
+            text: root.number;
+            color: root.chosen ? Theme.on-accent : Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Marks inherits HorizontalLayout {
+    in property <MakeData> data;
+    callback chose(pick: MakePick, index: int);
+    spacing: 7px;
+    alignment: start;
+    Pill {
+        label: I18n.t("trends.shownAll");
+        number: root.data.trends-counts[0];
+        chosen: root.data.trends-shown == 0;
+        clicked => { root.chose(MakePick.trends-shown, 0); }
+    }
+    Pill {
+        label: I18n.t("trends.shownAdvice");
+        number: root.data.trends-counts[1];
+        chosen: root.data.trends-shown == 1;
+        clicked => { root.chose(MakePick.trends-shown, 1); }
+    }
+    Pill {
+        label: I18n.t("trends.shownLiked");
+        number: root.data.trends-counts[2];
+        glyph: Glyph.heart;
+        tint: Theme.accent;
+        chosen: root.data.trends-shown == 2;
+        clicked => { root.chose(MakePick.trends-shown, 2); }
+    }
+    Pill {
+        label: I18n.t("trends.shownHidden");
+        number: root.data.trends-counts[3];
+        glyph: Glyph.thumb-down;
+        tint: Theme.fg-muted;
+        chosen: root.data.trends-shown == 3;
+        clicked => { root.chose(MakePick.trends-shown, 3); }
+    }
+}
+
+component Themes inherits HorizontalLayout {
+    in property <MakeData> data;
+    callback chose(pick: MakePick, index: int);
+    spacing: 7px;
+    alignment: start;
+    for name[at] in [
+        I18n.t("trends.shownAnimation"),
+        I18n.t("trends.shownSkits"),
+        I18n.t("trends.shownAds"),
+        I18n.t("trends.shownOther"),
+    ]: Pill {
+        label: name;
+        number: root.data.trends-counts[at + 4];
+        chosen: root.data.trends-shown == at + 4;
+        clicked => { root.chose(MakePick.trends-shown, at + 4); }
+    }
+}
+
+// What of the clips is shown, and a word where that is nothing.
+component Choice inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <bool> wide;
+    in property <bool> idle;
+    callback press(act: MakeAct, row: int);
+    callback chose(pick: MakePick, index: int);
+    property <int> shown: root.data.trends-shown;
+    spacing: 8px;
+
+    if root.wide: HorizontalLayout {
+        alignment: start;
+        spacing: 11px;
+        Marks { data: root.data; chose(pick, index) => { root.chose(pick, index); } }
+        VerticalLayout {
+            alignment: center;
+            Rectangle { width: 1px; height: 20px; background: Theme.line; }
+        }
+        Themes { data: root.data; chose(pick, index) => { root.chose(pick, index); } }
+    }
+    if !root.wide: Marks { data: root.data; chose(pick, index) => { root.chose(pick, index); } }
+    if !root.wide: Themes { data: root.data; chose(pick, index) => { root.chose(pick, index); } }
+
+    if root.shown == 1: HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Button {
+                primary: !root.data.trends-advised;
+                enabled: root.idle;
+                label: root.data.trends-advised ? I18n.t("trends.adviseAgain") : I18n.t("trends.advise");
+                clicked => { root.press(MakeAct.trends-advise, 0); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Words { text: I18n.t("trends.adviseHint"); font-size: Theme.fs-sm; }
+        }
+    }
+    if root.shown == 1 && root.data.trends-advised && root.data.trends.length == 0: Words {
+        text: I18n.t("trends.noAdvice");
+    }
+    if root.shown > 1 && root.data.trends.length == 0: Words {
+        text: root.shown == 2 ? I18n.t("trends.noLiked")
+            : root.shown == 3 ? I18n.t("trends.noHidden") : I18n.t("trends.noneOfThese");
+    }
+}
+
+// A round mark on a cover: a heart, a thumb down.
+component Opinion inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> label;
+    in property <bool> chosen;
+    callback clicked();
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: root.chosen ? Theme.accent : touch.has-hover ? #000000e6 : Theme.scrim;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 17px;
+        tint: root.chosen ? Theme.on-accent : Theme.on-scrim;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tip { text: root.label; active: touch.has-hover; }
+}
+
 // A clip as a card: its cover, when it was published, what holds the viewer,
 // its numbers, and what can be done with it.
 component TrendCard inherits Rectangle {
@@ -530,6 +720,49 @@ component TrendCard inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { root.press(MakeAct.trends-show, root.at); }
             }
+            if root.reel.taste >= 0: Opinion {
+                x: parent.width - 82px;
+                y: parent.height - 42px;
+                glyph: root.reel.taste > 0 ? Glyph.heart : Glyph.mask-heart;
+                label: I18n.t("trends.like");
+                chosen: root.reel.taste > 0;
+                clicked => { root.press(MakeAct.trends-like, root.at); }
+            }
+            if root.reel.taste >= 0: Opinion {
+                x: parent.width - 42px;
+                y: parent.height - 42px;
+                glyph: Glyph.thumb-down;
+                label: I18n.t("trends.hide");
+                clicked => { root.press(MakeAct.trends-hide, root.at); }
+            }
+            if root.reel.taste < 0: Rectangle {
+                background: Theme.launch-panel.with-alpha(0.92);
+                TouchArea { }
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Icon { glyph: Glyph.thumb-down; size: 24px; tint: Theme.fg-muted; }
+                    }
+                    Text {
+                        text: I18n.t("trends.isHidden");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            label: I18n.t("trends.unhide");
+                            clicked => { root.press(MakeAct.trends-hide, root.at); }
+                        }
+                    }
+                }
+            }
         }
         Text {
             height: 16px;
@@ -580,6 +813,14 @@ component TrendCard inherits Rectangle {
                 clicked => { root.press(MakeAct.trends-repeat, root.at); }
             }
         }
+    }
+    // What is hidden is dimmed; it can still be watched.
+    if root.reel.taste < 0: Rectangle {
+        x: 0;
+        y: root.width * 1.05;
+        width: root.width;
+        height: root.height - self.y;
+        background: Theme.launch-panel.with-alpha(0.55);
     }
 }
 
@@ -681,7 +922,15 @@ export component TrendsPanel inherits Rectangle {
                 press(act, row) => { root.press(act, row); }
             }
 
-            if !root.on-accounts && root.data.trends.length == 0: Words {
+            if !root.on-accounts && root.data.trends-found != "": Choice {
+                data: root.data;
+                wide: flick.width >= 920px;
+                idle: root.idle;
+                press(act, row) => { root.press(act, row); }
+                chose(pick, index) => { root.chose(pick, index); }
+            }
+
+            if !root.on-accounts && root.data.trends-found == "": Words {
                 text: I18n.t1("trends.weekHint", root.data.trends-wanted);
             }
             if !root.on-accounts: grid := Rectangle {
@@ -701,6 +950,15 @@ export component TrendsPanel inherits Rectangle {
                     at: index;
                     idle: root.idle;
                     press(act, row) => { root.press(act, row); }
+                }
+            }
+
+            if !root.on-accounts && root.data.trends-more > 0: HorizontalLayout {
+                alignment: center;
+                Button {
+                    large: true;
+                    label: I18n.t1("trends.more", root.data.trends-more);
+                    clicked => { root.press(MakeAct.trends-more, 0); }
                 }
             }
 
@@ -830,6 +1088,13 @@ export component TrendsPage inherits Rectangle {
                     text: root.data.trends-found;
                     font-size: Theme.fs-sm;
                 }
+                if root.data.trends-found != "": Choice {
+                    data: root.data;
+                    wide: false;
+                    idle: root.idle;
+                    press(act, row) => { root.press(act, row); }
+                    chose(pick, index) => { root.chose(pick, index); }
+                }
                 VerticalLayout {
                     for clip[row] in root.data.trends: TrendRow {
                         first: row == 0;
@@ -837,6 +1102,13 @@ export component TrendsPage inherits Rectangle {
                         idle: root.idle;
                         at: row;
                         press(act, row) => { root.press(act, row); }
+                    }
+                }
+                if root.data.trends-more > 0: HorizontalLayout {
+                    alignment: center;
+                    Button {
+                        label: I18n.t1("trends.more", root.data.trends-more);
+                        clicked => { root.press(MakeAct.trends-more, 0); }
                     }
                 }
             }

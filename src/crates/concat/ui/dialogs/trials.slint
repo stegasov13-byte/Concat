@@ -1,0 +1,538 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// Trial reels: a finished clip is put in, what was made of it is looked at
+// and agreed to once, and then it goes out by itself.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button, Sure } from "../primitives/modal.slint";
+import { PaneScroll } from "../workspace/pane.slint";
+import { SceneSegments, Words } from "scene.slint";
+import {
+    MakeAct, MakeData, MakeField, MakePick, MakeTrialRow, MakeTrialState, Moving, Writing
+} from "make-parts.slint";
+
+export component Card inherits Rectangle {
+    border-radius: 12px;
+    background: Theme.launch-field;
+}
+
+export component Line inherits Text {
+    color: Theme.fg;
+    font-size: Theme.fs;
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+}
+
+export component Poster inherits Rectangle {
+    in property <image> source;
+    callback pressed();
+    border-radius: 8px;
+    clip: true;
+    background: Theme.field;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.source;
+        image-fit: cover;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+}
+
+// One thing that was changed in a version.
+component Changed inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    spacing: 8px;
+    Text {
+        text: root.name;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: Theme.fg;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: right;
+        overflow: elide;
+        min-width: 0px;
+    }
+}
+
+component DraftRow inherits Card {
+    in property <MakeTrialRow> trial;
+    in property <int> at;
+    in property <bool> wide;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: start;
+            Poster {
+                width: 96px;
+                height: 160px;
+                source: root.trial.shown;
+                pressed => { root.press(MakeAct.trial-watch, root.at); }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 4px;
+                Line { text: root.trial.title; font-size: 14px; font-weight: 600; }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    glyph: Glyph.minus;
+                    square: true;
+                    ghost: true;
+                    label: I18n.t("trial.earlier");
+                    clicked => { root.press(MakeAct.trial-earlier, root.at); }
+                }
+                Text {
+                    text: root.trial.said;
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    vertical-alignment: center;
+                }
+                Button {
+                    glyph: Glyph.plus;
+                    square: true;
+                    ghost: true;
+                    label: I18n.t("trial.postpone");
+                    clicked => { root.press(MakeAct.trial-later, root.at); }
+                }
+            }
+            Writing {
+                box-height: 84px;
+                value: root.trial.caption;
+                enabled: !root.trial.writing;
+                edited(text) => {
+                    root.press(MakeAct.trial-type, root.at);
+                    root.edited(MakeField.trial-caption, text);
+                }
+            }
+            if root.trial.writing: Moving { }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Button {
+                    glyph: Glyph.play;
+                    label: I18n.t("trends.watch");
+                    clicked => { root.press(MakeAct.trial-watch, root.at); }
+                }
+                Button {
+                    label: I18n.t1("trial.cover", root.trial.cover);
+                    clicked => { root.press(MakeAct.trial-cover, root.at); }
+                }
+                Button {
+                    label: I18n.t("trial.anew");
+                    enabled: !root.trial.writing;
+                    clicked => { root.press(MakeAct.trial-anew, root.at); }
+                }
+                Button {
+                    glyph: Glyph.close;
+                    square: true;
+                    label: I18n.t("common.remove");
+                    clicked => { root.press(MakeAct.trial-remove, root.at); }
+                }
+            }
+        }
+        if root.wide: Rectangle {
+            width: 1px;
+            background: Theme.line;
+        }
+        if root.wide: VerticalLayout {
+            width: 236px;
+            alignment: start;
+            spacing: 6px;
+            Line { text: I18n.t("trial.changed"); font-weight: 600; }
+            Changed { name: I18n.t("trial.tempo"); value: root.trial.tempo; }
+            Changed { name: I18n.t("trial.picture"); value: root.trial.picture; }
+            Changed { name: I18n.t("trial.contrast"); value: root.trial.contrast; }
+            Changed { name: I18n.t("common.color"); value: root.trial.colour; }
+            Changed { name: I18n.t("trial.loudness"); value: root.trial.loudness; }
+            Changed { name: I18n.t("trial.cut"); value: root.trial.cut; }
+        }
+    }
+}
+
+component QueueRow inherits Card {
+    in property <MakeTrialRow> trial;
+    in property <int> at;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    property <bool> waiting: root.trial.state == MakeTrialState.waiting;
+    property <bool> over: root.trial.state == MakeTrialState.failed
+        || root.trial.state == MakeTrialState.unsure;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: start;
+            Poster {
+                width: 58px;
+                height: 92px;
+                source: root.trial.shown;
+                pressed => {
+                    root.press(root.trial.state == MakeTrialState.out
+                        ? MakeAct.trial-page : MakeAct.trial-watch, root.at);
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Line { text: root.trial.title; font-size: 14px; font-weight: 600; }
+            Words {
+                text: root.trial.said;
+                color: root.over ? Theme.warn
+                    : root.trial.state == MakeTrialState.out ? Theme.green : Theme.fg;
+            }
+            if root.trial.note != "": Words { text: root.trial.note; font-size: Theme.fs-sm; }
+            if root.trial.state == MakeTrialState.sending: Moving { }
+            if root.waiting && root.trial.editing: Writing {
+                box-height: 84px;
+                value: root.trial.caption;
+                edited(text) => {
+                    root.press(MakeAct.trial-type, root.at);
+                    root.edited(MakeField.trial-caption, text);
+                }
+            }
+            if root.waiting && root.trial.editing: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Button {
+                    label: I18n.t("trial.earlier");
+                    clicked => { root.press(MakeAct.trial-earlier, root.at); }
+                }
+                Button {
+                    label: I18n.t("trial.postpone");
+                    clicked => { root.press(MakeAct.trial-later, root.at); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.trial.state == MakeTrialState.out || root.over: Button {
+                    label: I18n.t("make.openReel");
+                    clicked => { root.press(MakeAct.trial-page, root.at); }
+                }
+                if root.waiting: Button {
+                    label: root.trial.editing ? I18n.t("trial.done") : I18n.t("trial.change");
+                    clicked => { root.press(MakeAct.trial-edit, root.at); }
+                }
+                if root.over: Button {
+                    label: I18n.t("trial.again");
+                    clicked => { root.press(MakeAct.trial-again, root.at); }
+                }
+                if root.trial.state != MakeTrialState.sending: Button {
+                    glyph: Glyph.close;
+                    square: true;
+                    label: I18n.t("common.remove");
+                    clicked => { root.press(MakeAct.trial-remove, root.at); }
+                }
+            }
+        }
+    }
+}
+
+// Where a finished clip is put in.
+component PutIn inherits VerticalLayout {
+    in property <MakeData> data;
+    callback press(act: MakeAct, row: int);
+    callback chose(pick: MakePick, index: int);
+    property <bool> busy: root.data.trial-doing != "";
+    spacing: 13px;
+
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 180px;
+        border-radius: 16px;
+        border-width: 2px;
+        border-color: Theme.line-strong;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            alignment: center;
+            if !root.data.trial-choosing || root.busy: HorizontalLayout {
+                alignment: center;
+                Icon { glyph: Glyph.import; size: 42px; weight: 1.5; tint: Theme.accent; }
+            }
+            if !root.busy && !root.data.trial-choosing: Text {
+                text: I18n.t("trial.drop");
+                color: Theme.fg;
+                font-size: 17px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.busy: Text {
+                text: root.data.trial-film;
+                color: Theme.fg;
+                font-size: 17px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+                min-width: 0px;
+            }
+            if root.busy: Text {
+                text: root.data.trial-doing;
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                horizontal-alignment: center;
+            }
+            if root.busy: HorizontalLayout {
+                alignment: center;
+                Moving { width: 260px; }
+            }
+            if root.busy: HorizontalLayout {
+                alignment: center;
+                Button {
+                    label: I18n.t("make.stop");
+                    clicked => { root.press(MakeAct.trial-stop, 0); }
+                }
+            }
+            if !root.busy: HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Button {
+                    primary: true;
+                    large: true;
+                    label: I18n.t("trial.file");
+                    clicked => { root.press(MakeAct.trial-file, 0); }
+                }
+                Button {
+                    large: true;
+                    label: I18n.t("trial.films");
+                    clicked => { root.press(MakeAct.trial-films, 0); }
+                }
+            }
+            if !root.busy && root.data.trial-choosing && root.data.trial-films.length == 0: Words {
+                text: I18n.t("trial.noFilms");
+                horizontal-alignment: center;
+            }
+            if !root.busy && root.data.trial-choosing && root.data.trial-films.length > 0: PaneScroll {
+                vertical-stretch: 1;
+                min-height: 120px;
+                VerticalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for film[at] in root.data.trial-films: Rectangle {
+                        height: 34px;
+                        border-radius: 8px;
+                        background: over.has-hover ? Theme.launch-raised : Theme.launch-field;
+                        accessible-role: button;
+                        accessible-label: film;
+                        accessible-action-default => { root.press(MakeAct.trial-film, at); }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Line { text: film; }
+                        }
+                        over := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.press(MakeAct.trial-film, at); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                Line { text: I18n.t("trial.count"); min-width: self.preferred-width; }
+                SceneSegments {
+                    width: 230px;
+                    options: root.data.trial-counts;
+                    value: root.data.trial-count;
+                    chosen(index) => { root.chose(MakePick.trial-count, index); }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 12px;
+                Line { text: I18n.t("trial.gap"); min-width: self.preferred-width; }
+                SceneSegments {
+                    width: 290px;
+                    options: root.data.trial-gaps;
+                    value: root.data.trial-gap;
+                    chosen(index) => { root.chose(MakePick.trial-gap, index); }
+                }
+            }
+        }
+    }
+    Words { text: I18n.t("trial.hint"); font-size: Theme.fs-sm; }
+}
+
+export component TrialTab inherits VerticalLayout {
+    in property <MakeData> data;
+    in property <bool> wide;
+    callback press(act: MakeAct, row: int);
+    callback edited(field: MakeField, text: string);
+    callback chose(pick: MakePick, index: int);
+    property <int> page: root.data.trial-page;
+    spacing: 12px;
+
+    // What goes out is a page of its own beside the one that is made.
+    if root.page == 0 && root.data.trial-waiting > 0: HorizontalLayout {
+        alignment: start;
+        Button {
+            label: I18n.t1("trial.toQueue", root.data.trial-waiting);
+            clicked => { root.press(MakeAct.trial-queue, 0); }
+        }
+    }
+    if root.page == 0: PutIn {
+        vertical-stretch: 1;
+        data: root.data;
+        press(act, row) => { root.press(act, row); }
+        chose(pick, index) => { root.chose(pick, index); }
+    }
+
+    if root.page == 1 && !root.data.trial-asked: HorizontalLayout {
+        spacing: 8px;
+        Line {
+            horizontal-stretch: 1;
+            text: root.data.trial-film + " · " + I18n.t1("trial.made", root.data.trials.length);
+            font-size: 14px;
+            font-weight: 600;
+        }
+        if root.data.trial-waiting > 0: Button {
+            label: I18n.t1("trial.toQueue", root.data.trial-waiting);
+            clicked => { root.press(MakeAct.trial-queue, 0); }
+        }
+        Button {
+            label: I18n.t("trial.other");
+            clicked => { root.press(MakeAct.trial-other, 0); }
+        }
+    }
+    if root.page == 1 && root.data.trial-asked: Card {
+        height: 84px;
+        Sure {
+            x: 14px;
+            width: parent.width - 28px;
+            question: I18n.t("trial.otherAsk");
+            note: I18n.t("trial.otherNote");
+            answer: I18n.t("trial.otherYes");
+            yes => { root.press(MakeAct.trial-drop, 0); }
+            no => { root.press(MakeAct.trial-keep, 0); }
+        }
+    }
+    if root.page == 1: PaneScroll {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 10px;
+            alignment: start;
+            for trial[at] in root.data.trials: DraftRow {
+                trial: trial;
+                at: at;
+                wide: root.wide;
+                press(act, row) => { root.press(act, row); }
+                edited(field, text) => { root.edited(field, text); }
+            }
+        }
+    }
+    if root.page == 1: Card {
+        VerticalLayout {
+            padding: 14px;
+            spacing: 9px;
+            HorizontalLayout {
+                spacing: 8px;
+                Words { horizontal-stretch: 1; text: I18n.t("trial.account"); }
+                Text {
+                    text: root.data.trial-account == "" ? I18n.t("make.notConnected") : root.data.trial-account;
+                    color: root.data.trial-account == "" ? Theme.warn : Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: 600;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Words { text: I18n.t("trial.graduate"); }
+                }
+                SceneSegments {
+                    width: 300px;
+                    options: [I18n.t("trial.self"), I18n.t("trial.byItself")];
+                    value: root.data.trial-graduates;
+                    chosen(index) => { root.chose(MakePick.trial-graduates, index); }
+                }
+            }
+            Words { text: I18n.t1("trial.stayOn", root.data.trial-until); font-size: Theme.fs-sm; }
+            Button {
+                block: true;
+                large: true;
+                primary: true;
+                enabled: root.data.trial-account != "" && !root.data.trial-checking;
+                label: I18n.t1("trial.agree", root.data.trials.length);
+                clicked => { root.press(MakeAct.trial-agree, 0); }
+            }
+        }
+    }
+
+    if root.page == 2: HorizontalLayout {
+        spacing: 8px;
+        Line { horizontal-stretch: 1; text: root.data.trial-film; font-size: 14px; font-weight: 600; }
+        if root.data.trial-waiting > 0: Button {
+            label: root.data.trial-stopped ? I18n.t("trial.goOn") : I18n.t("trial.halt");
+            clicked => { root.press(MakeAct.trial-halt, 0); }
+        }
+        Button {
+            primary: true;
+            label: I18n.t("trial.new");
+            clicked => { root.press(MakeAct.trial-back, 0); }
+        }
+    }
+    if root.page == 2: Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.field;
+        Rectangle {
+            x: 0;
+            width: parent.width * Math.clamp(root.data.trial-share, 0, 1);
+            height: 100%;
+            border-radius: 3px;
+            background: Theme.accent;
+        }
+    }
+    if root.page == 2: PaneScroll {
+        vertical-stretch: 1;
+        VerticalLayout {
+            spacing: 10px;
+            alignment: start;
+            for trial[at] in root.data.trials: QueueRow {
+                trial: trial;
+                at: at;
+                press(act, row) => { root.press(act, row); }
+                edited(field, text) => { root.edited(field, text); }
+            }
+            Words {
+                text: root.data.trial-waiting > 0 && !root.data.trial-stopped
+                    ? I18n.t1("trial.stayOn", root.data.trial-until) + " " + I18n.t("trial.meanwhile")
+                    : "";
+                font-size: Theme.fs-sm;
+            }
+        }
+    }
+}
