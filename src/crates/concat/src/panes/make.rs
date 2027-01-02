@@ -53,6 +53,7 @@ mod mine;
 mod out;
 mod phone;
 mod radar;
+mod reels;
 mod shelf;
 mod show;
 mod talk;
@@ -1074,6 +1075,10 @@ impl MakePane {
             | MakeAct::TrialAccount
             | MakeAct::TrialAgree
             | MakeAct::TrialHalt
+            | MakeAct::TrialPlan
+            | MakeAct::TrialSooner
+            | MakeAct::TrialAfter
+            | MakeAct::TrialNextDay
             | MakeAct::TrialWatch
             | MakeAct::TrialCover
             | MakeAct::TrialAnew
