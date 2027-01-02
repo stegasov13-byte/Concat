@@ -60,7 +60,8 @@ const START: f64 = 0.006;
 /// Apify starts nothing for less.
 const LEAST: f64 = 0.01;
 
-/// What is looked up, in the languages most is published in. A run is over
+/// What is looked up, in English and in German: clips from elsewhere are not
+/// wanted. A run is over
 /// once it brought as much as it may, so there are several, and what brings
 /// most stands first.
 const WITH_AI: &[&str] = &[
@@ -73,16 +74,12 @@ const WITH_AI: &[&str] = &[
     "ki film",
     "ai short film",
     "made with ai",
-    "video ia",
     "ai story",
     "ai cat",
-    "нейросеть",
     "ai funny",
     "ai movie",
-    "inteligencia artificial",
     "ai character",
     "veo 3",
-    "ии видео",
     "sora",
     "kling ai",
     "seedance",
@@ -94,6 +91,25 @@ const WITH_AI: &[&str] = &[
     "ai horror",
     "ai baby",
     "ai music video",
+];
+/// The kinds of clips that can be made with AI. Most is read of these: the
+/// world's most watched are mostly people showing themselves, and broad
+/// words bring the same.
+const KINDS: &[&str] = &[
+    "ai animation",
+    "ai film",
+    "ai video",
+    "ai commercial",
+    "3d animation",
+    "cartoon",
+    "animated story",
+    "anime",
+    "short film",
+    "comedy skit",
+    "funny commercial",
+    "creative ad",
+    "ki video",
+    "kurzfilm",
 ];
 const ABOUT_LIFE: &[&str] = &[
     "funny",
@@ -141,44 +157,32 @@ const ABOUT_FILM: &[&str] = &[
     "funny commercial",
     "creative ad",
 ];
-/// What the two before are called where no English is spoken. On their own, or
-/// the English ones would use up what a run may bring.
-const ABROAD: &[&str] = &[
+/// The same where German is spoken. On their own, or the English ones would
+/// use up what a run may bring.
+const GERMAN: &[&str] = &[
     "beziehung",
-    "kurzfilm",
-    "отношения",
-    "comedia",
     "liebe",
-    "мультик",
-    "amor",
     "lustig",
-    "юмор",
-    "humour",
     "familie",
-    "короткометражка",
-    "humor",
     "freundschaft",
-    "cortometraje",
     "alltag",
-    "komedi",
     "zeichentrick",
-    "dessin animé",
     "werbung",
-    "animação",
     "kindheit",
+    "humor deutsch",
 ];
 /// Out of how many days the clips may be: today, two days, a week.
 pub const SPANS: [i64; 3] = [1, 2, 7];
 
 /// From how many views on a clip may count: the choices.
 pub const LEASTS: [u64; 5] = [10_000, 50_000, 100_000, 300_000, 1_000_000];
-/// How many clips one channel may have among those Claude chooses from.
+/// How many clips of one channel are asked for.
 const OF_ONE: usize = 2;
 
 /// What is looked for.
 #[derive(Clone, Copy, Debug)]
 pub struct Search {
-    /// How many trends the list is to have at most.
+    /// How far to look, one of [`TOPS`].
     pub wanted: usize,
     /// Out of how many days, one of [`SPANS`].
     pub days: i64,
@@ -188,8 +192,7 @@ pub struct Search {
     pub marked: bool,
 }
 
-/// How much is looked for, for a list of so many trends: fewer of them need
-/// fewer to choose from, and each that is read costs.
+/// How much is looked for: each clip that is read costs.
 struct Reach {
     /// Each run: who looks, for which words, how many clips a word may
     /// bring, and how many the run.
@@ -197,32 +200,25 @@ struct Reach {
     /// Asked for of the whole world's topics, where nobody is told what was
     /// made with AI.
     trending: usize,
-    /// How many Claude chooses from, how many of them at most were looked up
-    /// as made with AI, and how many at most by any word: the topics are
-    /// mostly sport, seen by more than anything else.
-    pool: usize,
-    with_ai: usize,
-    looked_up: usize,
 }
 
 impl Reach {
     fn of(top: usize, marked: bool) -> Reach {
         let top = top.clamp(TOPS[0], TOPS[3]);
-        let pool = 10 + 2 * top;
         let share = |whole: usize| (whole * top / TOPS[3]).max(10);
         let runs = if marked {
             vec![
                 (SEARCH, WITH_AI, 3, share(70)),
                 (SEARCH, ABOUT_FILM, 1, share(20)),
                 (SEARCH, ABOUT_LIFE, 1, share(15)),
-                (SEARCH, ABROAD, 1, share(15)),
+                (SEARCH, GERMAN, 1, share(15)),
             ]
         } else {
             vec![
-                (WORDS, WITH_AI, 4, share(45)),
-                (WORDS, ABOUT_FILM, 3, share(30)),
-                (WORDS, ABOUT_LIFE, 3, share(30)),
-                (WORDS, ABROAD, 3, share(30)),
+                (WORDS, KINDS, 30, share(110)),
+                (WORDS, WITH_AI, 4, share(50)),
+                (WORDS, ABOUT_LIFE, 3, share(20)),
+                (WORDS, GERMAN, 3, share(20)),
                 // For the mark the others do not know.
                 (SEARCH, WITH_AI, 1, share(25)),
             ]
@@ -230,10 +226,12 @@ impl Reach {
         Reach {
             runs,
             trending: if marked { 0 } else { share(30) },
-            pool,
-            with_ai: if marked { pool } else { pool / 2 },
-            looked_up: pool * 9 / 10,
         }
+    }
+
+    /// How many clips it brings at most.
+    fn clips(&self) -> usize {
+        self.trending + self.runs.iter().map(|(.., most)| most).sum::<usize>()
     }
 
     /// What it costs at most, in dollars.
@@ -273,8 +271,91 @@ pub const MOST_CLIPS: usize = 1000;
 const MOST_SENT: usize = 100;
 /// The most channels read in one go.
 pub const MOST_CHANNELS: usize = 20;
-/// How many the list of the week may have.
+/// How far can be looked. What that brings at most says [`at_most`].
 pub const TOPS: [usize; 4] = [5, 10, 15, 20];
+
+/// How many clips a search that looks as far as `top` brings at most.
+pub fn at_most(top: usize, marked: bool) -> usize {
+    Reach::of(top, marked).clips()
+}
+
+/// What a clip is, going by what is written to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theme {
+    /// Drawn or animated.
+    Animation,
+    /// An acted scene.
+    Skit,
+    /// A commercial.
+    Ad,
+    /// None of these.
+    Other,
+}
+
+impl Theme {
+    /// What `clip` is.
+    pub fn of(clip: &Clip) -> Theme {
+        let text = clip.caption.to_lowercase();
+        let words: Vec<&str> = text
+            .split(|letter: char| !letter.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let is = |whole: &[&str], within: &[&str]| {
+            words
+                .iter()
+                .any(|word| whole.contains(word) || within.iter().any(|part| word.contains(part)))
+        };
+        if is(
+            &[
+                "ad",
+                "ads",
+                "advert",
+                "advertising",
+                "werbung",
+                "werbespot",
+                "werbefilm",
+            ],
+            &["commercial"],
+        ) {
+            Theme::Ad
+        } else if is(
+            &["3d", "pixar", "trickfilm"],
+            &["animat", "cartoon", "anime", "zeichentrick"],
+        ) {
+            Theme::Animation
+        } else if is(
+            &[
+                "pov",
+                "drama",
+                "couple",
+                "couples",
+                "beziehung",
+                "plottwist",
+                "story",
+            ],
+            &[
+                "comedy",
+                "skit",
+                "sketch",
+                "shortfilm",
+                "kurzfilm",
+                "funny",
+                "lustig",
+                "humor",
+                "humour",
+            ],
+        ) || text.contains("short film")
+            || text.contains("plot twist")
+        {
+            Theme::Skit
+        } else {
+            Theme::Other
+        }
+    }
+}
+
+/// How many clips are remembered as liked, and as hidden.
+const REMEMBERED: usize = 300;
 
 /// Why nothing was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,6 +412,18 @@ pub struct Clip {
     pub title: String,
     /// Instagram says it was made with AI.
     pub ai: bool,
+}
+
+impl Clip {
+    /// What it is called in its link.
+    pub fn code(&self) -> &str {
+        code(&self.link)
+    }
+
+    /// Whether `other` is the same clip, whoever brought it.
+    pub fn same(&self, other: &Clip) -> bool {
+        self.code() == other.code()
+    }
 }
 
 /// What the week's clips have in common, as Claude sees it.
@@ -448,6 +541,14 @@ pub struct Trends {
     pub study: Study,
     /// The day they were found.
     pub found: String,
+    /// The clips the person liked, and those below they hid,
+    /// the last first.
+    pub liked: Vec<Clip>,
+    /// Those not to be seen again.
+    pub hidden: Vec<Clip>,
+    /// What Claude advises of the week's, by their codes, the best first;
+    /// nothing when it was not asked.
+    pub advice: Option<Vec<String>>,
     /// The most a month may cost, in dollars.
     pub limit: f64,
     /// The month `spent` is of, "2026-12".
@@ -469,6 +570,9 @@ impl Default for Trends {
             marked: false,
             study: Study::default(),
             found: String::new(),
+            liked: Vec::new(),
+            hidden: Vec::new(),
+            advice: None,
             // What Apify gives away every month.
             limit: 5.0,
             month: String::new(),
@@ -534,6 +638,39 @@ impl Trends {
     /// Of `reserved`, only `cost` was taken.
     pub fn settle(&mut self, reserved: f64, cost: f64) {
         self.spent = (self.spent - reserved + cost).max(0.0);
+    }
+
+    /// Whether the person liked `clip`, or hid it.
+    pub fn taste(&self, clip: &Clip) -> Option<bool> {
+        let among = |list: &[Clip]| list.iter().any(|held| held.same(clip));
+        if among(&self.hidden) {
+            Some(false)
+        } else {
+            among(&self.liked).then_some(true)
+        }
+    }
+
+    /// The person likes `clip`, or hides it; not any more when they did
+    /// before. Nothing else is done to clips like it, or of whose it is.
+    pub fn mark(&mut self, clip: &Clip, liked: bool) {
+        let before = self.taste(clip);
+        self.liked.retain(|held| !held.same(clip));
+        self.hidden.retain(|held| !held.same(clip));
+        if before != Some(liked) {
+            let list = if liked {
+                &mut self.liked
+            } else {
+                &mut self.hidden
+            };
+            list.insert(0, clip.clone());
+            list.truncate(REMEMBERED);
+        }
+    }
+
+    /// Whether the cover at `picture` is still shown anywhere.
+    pub fn shows(&self, picture: &Path) -> bool {
+        let all = self.top.iter().chain(&self.liked).chain(&self.hidden);
+        all.into_iter().any(|clip| clip.picture == picture)
     }
 
     /// What is looked for next.
@@ -632,7 +769,7 @@ pub fn days_since(text: &str) -> Option<i64> {
 }
 
 /// The day so many days before today.
-fn days_ago(days: i64) -> String {
+pub(crate) fn days_ago(days: i64) -> String {
     day(days_now() - days)
 }
 
@@ -990,45 +1127,24 @@ fn share(clips: &mut [Clip], rows: &[Value]) -> usize {
     count
 }
 
-/// Of `clips` the `most` seen most first, those since `begins` before older
-/// ones, and none that is in `beside` already or the third of its channel.
-fn best(clips: Vec<Clip>, begins: &str, most: usize, beside: Vec<Clip>) -> Vec<Clip> {
-    let mut clips = clips;
-    clips.sort_by_key(|clip| {
-        (
-            clip.day.as_str() < begins,
-            std::cmp::Reverse(clip.views.unwrap_or(0)),
-        )
-    });
-    let mut chosen = beside;
-    for clip in clips {
-        if chosen.len() >= most {
-            break;
-        }
-        let again = chosen
-            .iter()
-            .any(|held| code(&held.link) == code(&clip.link));
-        let of_one = chosen
-            .iter()
-            .filter(|held| held.owner == clip.owner)
-            .count();
-        if !again && of_one < OF_ONE {
-            chosen.push(clip);
-        }
-    }
-    chosen
+/// Each of `clips` once, seen most first.
+fn once(mut clips: Vec<Clip>) -> Vec<Clip> {
+    clips.sort_by_key(|clip| std::cmp::Reverse(clip.views.unwrap_or(0)));
+    let mut met = std::collections::HashSet::new();
+    clips.retain(|clip| met.insert(clip.code().to_owned()));
+    clips
 }
 
-/// Looks for the clips of the whole world that were seen most, as `search`
-/// has it, and puts their covers into `folder`. They come seen most first.
+/// Looks for the clips that were seen most, as `search` has it, and puts
+/// their covers into `folder`. All that is found comes, seen most first.
 /// The clips themselves stay where they are.
 pub fn find(key: &str, search: &Search, folder: &Path, cancel: &AtomicBool) -> Outcome<Vec<Clip>> {
     let mut out = look_up(search, &|actor, input, most| {
         run(key, actor, input, most, cancel)
     });
     out.found = out.found.map(|mut found| {
-        // Four at a time, or fifty covers take their while.
-        for some in found.chunks_mut(4) {
+        // Eight at a time, or two hundred covers take their while.
+        for some in found.chunks_mut(8) {
             std::thread::scope(|scope| {
                 for clip in some {
                     scope.spawn(|| clip.picture = fetch(clip, &clip.cover, "jpg", folder, cancel));
@@ -1040,8 +1156,159 @@ pub fn find(key: &str, search: &Search, folder: &Path, cancel: &AtomicBool) -> O
     out
 }
 
+/// Words that say a clip is from India or its neighbours, which its makers
+/// like to put into the tags of clips described in English.
+const INDIAN: &[&str] = &[
+    "india",
+    "indian",
+    "indians",
+    "bharat",
+    "desi",
+    "hindi",
+    "hinglish",
+    "bollywood",
+    "tollywood",
+    "kollywood",
+    "tamil",
+    "telugu",
+    "malayalam",
+    "kannada",
+    "marathi",
+    "punjabi",
+    "bhojpuri",
+    "gujarati",
+    "bengali",
+    "haryanvi",
+    "urdu",
+    "mumbai",
+    "delhi",
+    "kolkata",
+    "chennai",
+    "hyderabad",
+    "bangalore",
+    "kerala",
+    "punjab",
+    "rajasthan",
+    "pakistan",
+    "pakistani",
+    "bangladesh",
+    "nepali",
+    "diwali",
+    "bhai",
+    "yaar",
+    "rupees",
+];
+/// Of these a tag may be made up with others, "#indiancomedy". No other word
+/// has them in it.
+const IN_A_TAG: &[&str] = &[
+    "indianc",
+    "indianr",
+    "indianm",
+    "indianv",
+    "indianw",
+    "indianf",
+    "hindi",
+    "bollywood",
+    "desimeme",
+    "desicomedy",
+    "bhojpuri",
+    "punjabi",
+    "pakistani",
+];
+/// Small words, which tell a language best: of those wanted, and of others
+/// that are written with the same letters.
+const WANTED: &[&str] = &[
+    "the", "and", "you", "your", "is", "are", "was", "with", "this", "that", "for", "of", "to",
+    "it", "my", "her", "his", "when", "what", "who", "der", "die", "das", "und", "ich", "du",
+    "ist", "nicht", "ein", "eine", "mit", "wenn", "auf", "sie", "wir", "wie", "für", "von",
+];
+const OTHERS: &[&str] = &[
+    "el", "los", "las", "que", "una", "por", "para", "como", "pero", "muy", "esta", "cuando",
+    "você", "não", "uma", "isso", "meu", "minha", "mais", "quando", "les", "est", "une", "pour",
+    "dans", "avec", "je", "vous", "pas", "sur", "il", "che", "di", "non", "sono", "della", "per",
+    "bir", "bu", "ve", "için", "çok", "ama", "yang", "dan", "ini", "itu", "tidak", "aku", "hai",
+    "kya", "nahi", "nahin", "mera", "meri", "tera", "aur", "ka", "ko", "nie", "jest", "się",
+];
+
+/// Whether the description of `clip` says that it comes from elsewhere than
+/// where English or German is spoken. What says nothing may stay: Claude
+/// sees its cover.
+fn from_elsewhere(clip: &Clip) -> bool {
+    let text = clip.caption.to_lowercase();
+    let (mut letters, mut strange) = (0, 0);
+    for letter in text.chars().filter(|letter| letter.is_alphabetic()) {
+        // A sign of Korean, Chinese or Japanese says as much as some letters.
+        let weight = if letter >= '\u{1100}' && !('\u{1e00}'..='\u{1fff}').contains(&letter) {
+            3
+        } else {
+            1
+        };
+        letters += weight;
+        // Behind these come Greek, Cyrillic and all the others.
+        if letter > '\u{24f}' && !('\u{1e00}'..='\u{1eff}').contains(&letter) {
+            strange += weight;
+        }
+    }
+    // A word or two in another script do not make it foreign.
+    if strange >= 4 && strange * 4 > letters {
+        return true;
+    }
+    let (mut wanted, mut others) = (0, 0);
+    let words = text.split(|letter: char| !letter.is_alphabetic() && letter != '#');
+    for word in words.filter(|word| !word.is_empty()) {
+        let bare = word.trim_start_matches('#');
+        if INDIAN.contains(&bare)
+            || (word.starts_with('#') && IN_A_TAG.iter().any(|part| bare.contains(part)))
+        {
+            return true;
+        }
+        if WANTED.contains(&bare) {
+            wanted += 1;
+        } else if OTHERS.contains(&bare) {
+            others += 1;
+        }
+    }
+    others >= 2 && others > wanted
+}
+
 /// An actor at work: its name, what it is given, and the most it may cost.
 type Worker<'a> = &'a (dyn Fn(&str, &Value, f64) -> Outcome<Vec<Value>> + Sync);
+
+/// How many actors work at once. An account without a subscription may have
+/// five, and refuses the next; one is left for what else the person runs.
+const AT_ONCE: usize = 4;
+
+/// Does `work` for each number below `count`, [`AT_ONCE`] of them at a time,
+/// and returns what came of each, in order; nothing for one that broke down.
+fn a_few_at_a_time<T: Send>(count: usize, work: &(dyn Fn(usize) -> T + Sync)) -> Vec<Option<T>> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<Option<T>> = std::iter::repeat_with(|| None).take(count).collect();
+    std::thread::scope(|scope| {
+        let hands: Vec<_> = (0..AT_ONCE.min(count))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        if at >= count {
+                            return found;
+                        }
+                        let one =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(at)));
+                        found.push((at, one.ok()));
+                    }
+                })
+            })
+            .collect();
+        for (at, one) in hands
+            .into_iter()
+            .flat_map(|hand| hand.join().unwrap_or_default())
+        {
+            done[at] = one;
+        }
+    });
+    done
+}
 
 /// The clips `search` is after, without their covers.
 fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
@@ -1065,6 +1332,7 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
                     "includeCreatorReels": true,
                     "maxReelsPerCreator": OF_ONE,
                     "maxRunSeconds": 900,
+                    "captionLanguages": ["en", "de"],
                 })
             } else {
                 json!({
@@ -1099,46 +1367,49 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
         });
         asked.push((TRENDING, input, price(reach.trending, TRENDING_EACH)));
     }
-    // All at once, or it takes as long as all of them together.
-    let came: Vec<Outcome<Vec<Clip>>> = std::thread::scope(|scope| {
-        let at_work: Vec<_> = asked
-            .iter()
-            .map(|(actor, input, most)| scope.spawn(move || clips(work(actor, input, *most))))
-            .collect();
-        at_work
-            .into_iter()
-            .zip(&asked)
-            .map(|(one, (_, _, most))| {
-                one.join()
-                    .unwrap_or_else(|_| Outcome::none(TrendError::Failed(String::new()), *most))
-            })
-            .collect()
-    });
+    let at_work = |at: usize| clips(work(asked[at].0, &asked[at].1, asked[at].2));
+    let mut came: Vec<Outcome<Vec<Clip>>> = a_few_at_a_time(asked.len(), &at_work)
+        .into_iter()
+        .zip(&asked)
+        .map(|(one, (_, _, most))| {
+            one.unwrap_or_else(|| Outcome::none(TrendError::Failed(String::new()), *most))
+        })
+        .collect();
+    // Apify refuses what is too much at once with the same number as what
+    // cannot be paid for. Alone it is let in, if it was only that.
+    let refused = |one: &Outcome<Vec<Clip>>| matches!(one.found, Err(TrendError::NoMoney));
+    if !came.iter().all(refused) {
+        for (at, one) in came.iter_mut().enumerate() {
+            if refused(one) {
+                log::info!("trends: run {at} was refused beside the others, and is asked again");
+                *one = at_work(at);
+            }
+        }
+    }
     let cost = came.iter().map(|one| one.cost).sum();
     let whole = came.iter().all(|one| one.whole);
-    let (mut with_ai, mut by_word, mut topics) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut found, mut topics) = (Vec::new(), Vec::new());
     let mut labelled = std::collections::HashSet::new();
     let mut wrong: Option<TrendError> = None;
     for (at, one) in came.into_iter().enumerate() {
         match one.found {
-            Ok(found) => {
-                log::info!("trends: run {at} brought {} clips", found.len());
-                for clip in found {
+            Ok(brought) => {
+                log::info!("trends: run {at} brought {} clips", brought.len());
+                for clip in brought {
                     if clip.day < begins
                         || clip.views.is_none_or(|views| views < search.least)
                         || (search.marked && !clip.ai)
+                        || from_elsewhere(&clip)
                     {
                         continue;
                     }
                     if clip.ai {
                         labelled.insert(code(&clip.link).to_owned());
                     }
-                    match reach.runs.get(at) {
-                        None => topics.push(clip),
-                        Some((_, words, ..)) if clip.ai || *words == WITH_AI => {
-                            with_ai.push(clip);
-                        }
-                        Some(_) => by_word.push(clip),
+                    if at < reach.runs.len() {
+                        found.push(clip);
+                    } else {
+                        topics.push(clip);
                     }
                 }
             }
@@ -1152,24 +1423,18 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
         }
     }
     let stopped = wrong == Some(TrendError::Cancelled);
-    let wordless = with_ai.is_empty() && by_word.is_empty();
+    let wordless = found.is_empty();
     log::info!(
-        "trends: {} with ai, {} by other words, {} of the topics are left",
-        with_ai.len(),
-        by_word.len(),
+        "trends: {} by word and {} of the topics are left",
+        found.len(),
         topics.len()
     );
-    let mut found = best(with_ai.clone(), &begins, reach.with_ai, Vec::new());
-    found = best(by_word.clone(), &begins, reach.looked_up, found);
-    found = best(topics, &begins, reach.pool, found);
-    // Where one of them had little, the others fill up.
-    with_ai.append(&mut by_word);
-    found = best(with_ai, &begins, reach.pool, found);
+    found.append(&mut topics);
+    let mut found = once(found);
     for clip in &mut found {
         // Only one of those asked knows, and another may have brought it.
         clip.ai |= labelled.contains(code(&clip.link));
     }
-    found.sort_by_key(|clip| std::cmp::Reverse(clip.views.unwrap_or(0)));
     Outcome {
         found: if stopped {
             Err(TrendError::Cancelled)
@@ -1187,23 +1452,6 @@ fn look_up(search: &Search, work: Worker<'_>) -> Outcome<Vec<Clip>> {
     }
 }
 
-/// The week's list out of `clips`, `wanted` at most: those with a number in `fit`, or the
-/// first ones when nobody chose; most seen first. The covers of the others
-/// are thrown away.
-pub fn keep(clips: Vec<Clip>, fit: Option<&[usize]>, wanted: usize) -> Vec<Clip> {
-    let mut kept = Vec::new();
-    for (index, clip) in clips.into_iter().enumerate() {
-        let fits = fit.is_none_or(|fit| fit.contains(&(index + 1)));
-        if fits && kept.len() < wanted {
-            kept.push(clip);
-        } else if clip.picture.is_file() {
-            let _ = std::fs::remove_file(&clip.picture);
-        }
-    }
-    kept.sort_by_key(|clip| std::cmp::Reverse(clip.views.unwrap_or(0)));
-    kept
-}
-
 /// Brings what `link` leads to here, a file of `clip`; an empty path when it
 /// does not come.
 fn fetch(clip: &Clip, link: &str, extension: &str, folder: &Path, cancel: &AtomicBool) -> PathBuf {
@@ -1217,6 +1465,22 @@ fn fetch(clip: &Clip, link: &str, extension: &str, folder: &Path, cancel: &Atomi
         log::warn!("trends: {name}.{extension} did not come: {error}");
         PathBuf::new()
     })
+}
+
+/// Brings the cover at `address`, of the clip at `link`, into `folder`; an
+/// empty path when it does not come. One that is there is not fetched again.
+pub(crate) fn cover(link: &str, address: &str, folder: &Path, cancel: &AtomicBool) -> PathBuf {
+    if let Some(name) = plain_code(link) {
+        let there = folder.join(format!("{name}.jpg"));
+        if there.is_file() {
+            return there;
+        }
+    }
+    let clip = Clip {
+        link: link.to_owned(),
+        ..Clip::default()
+    };
+    fetch(&clip, address, "jpg", folder, cancel)
 }
 
 /// Brings the clip itself here, into `folder`; no file is there when it did
@@ -1554,19 +1818,16 @@ mod tests {
     }
 
     #[test]
-    fn the_week_comes_first_and_nothing_twice() {
+    fn the_most_seen_come_first_and_nothing_twice() {
         let clips = vec![
             seen("old", "2026-10-01", 900),
             seen("a", "2026-12-28", 10),
             seen("b", "2026-12-29", 50),
             seen("a", "2026-12-28", 10),
         ];
-        let links: Vec<String> = best(clips, "2026-12-23", 9, Vec::new())
-            .into_iter()
-            .map(|clip| clip.link)
-            .collect();
+        let links: Vec<String> = once(clips).into_iter().map(|clip| clip.link).collect();
         assert_eq!(links.len(), 3);
-        assert!(links[0].contains("/b/") && links[1].contains("/a/") && links[2].contains("/old/"));
+        assert!(links[0].contains("/old/") && links[1].contains("/b/") && links[2].contains("/a/"));
     }
 
     #[test]
@@ -1596,7 +1857,7 @@ mod tests {
         wish.sent = true;
         assert!((wish.each() - 0.336).abs() < 1e-9);
         let most = Trends::default().find_cost();
-        assert!(most < 0.15, "{most}");
+        assert!(most < 0.2, "{most}");
         let marked = Trends {
             marked: true,
             ..Trends::default()
@@ -1666,27 +1927,39 @@ mod tests {
     }
 
     #[test]
-    fn no_channel_fills_the_list_and_what_was_looked_up_stays_first() {
-        let of = |code: &str, owner: &str, views| Clip {
-            owner: owner.into(),
-            ..seen(code, "2026-12-28", views)
+    fn a_clip_is_liked_or_hidden_and_others_like_it_are_not() {
+        let (one, other) = (seen("a", "2026-12-28", 5), seen("b", "2026-12-28", 9));
+        let mut kept = Trends {
+            top: vec![one.clone(), other.clone()],
+            ..Trends::default()
         };
-        let kinds = best(vec![of("k", "maler", 5)], "2026-12-23", 9, Vec::new());
-        let world = vec![
-            of("a", "liga", 90),
-            of("b", "liga", 80),
-            of("c", "liga", 70),
-            of("k", "maler", 5),
-            of("d", "du", 60),
-        ];
-        let all = best(world, "2026-12-23", 9, kinds);
-        let codes: Vec<&str> = all.iter().map(|clip| code(&clip.link)).collect();
-        assert_eq!(codes, ["k", "a", "b", "d"]);
-        let kept = keep(all.clone(), Some(&[1, 4]), 20);
-        let codes: Vec<&str> = kept.iter().map(|clip| code(&clip.link)).collect();
-        assert_eq!(codes, ["d", "k"]);
-        assert_eq!(keep(all.clone(), None, 20).len(), 4);
-        assert_eq!(keep(all, None, 3).len(), 3);
+        kept.mark(&one, true);
+        assert_eq!((kept.taste(&one), kept.taste(&other)), (Some(true), None));
+        kept.mark(&one, false);
+        assert_eq!(kept.taste(&one), Some(false));
+        assert!(kept.liked.is_empty() && kept.hidden.len() == 1);
+        kept.mark(&one, false);
+        assert_eq!(kept.taste(&one), None);
+        assert_eq!(kept.top.len(), 2);
+    }
+
+    #[test]
+    fn the_theme_is_read_from_what_is_written_to_it() {
+        let of = |caption: &str| {
+            Theme::of(&Clip {
+                caption: caption.into(),
+                ..Clip::default()
+            })
+        };
+        assert_eq!(
+            of("part 1 #aifilm #aianimation #3danimation"),
+            Theme::Animation
+        );
+        assert_eq!(of("My first AI commercial, in 3D"), Theme::Ad);
+        assert_eq!(of("POV: dad walks in #funny"), Theme::Skit);
+        assert_eq!(of("Ein Kurzfilm über uns"), Theme::Skit);
+        assert_eq!(of("Animals, and my Bewerbung is addressed"), Theme::Other);
+        assert_eq!(of(""), Theme::Other);
     }
 
     /// A row as the one that looks words up gives it.
@@ -1729,7 +2002,7 @@ mod tests {
                     row("alt", &days_ago(9), 5_000_000, Value::Null),
                     json!({ "type": "keyword", "url": "https://www.instagram.com/x/" }),
                 ],
-                Some("animation") => vec![row("b", &day, 2_000_000, Value::Null)],
+                Some("ai animation") => vec![row("b", &day, 2_000_000, Value::Null)],
                 _ => vec![row("a", &day, 400_000, json!("AI info"))],
             })
         });
@@ -1743,7 +2016,7 @@ mod tests {
         assert_eq!(asked.len(), 6);
         for (actor, input, most) in &asked {
             assert_eq!(input["minPlays"], 300_000);
-            assert!(*most < 0.06);
+            assert!(*most < 0.08);
             if actor == SEARCH {
                 assert_eq!(input["postedSince"], days_ago(7));
                 assert_eq!(input["includeCreatorReels"], true);
@@ -1794,7 +2067,38 @@ mod tests {
     }
 
     #[test]
-    fn sport_seen_by_millions_leaves_room_for_what_was_looked_up() {
+    fn only_what_is_english_or_german_stays() {
+        let says = |caption: &str| {
+            from_elsewhere(&Clip {
+                caption: caption.into(),
+                ..Clip::default()
+            })
+        };
+        for kept in [
+            "",
+            "part 1 ! He rolled out the red carpet for her. #aifilm #plottwist",
+            "GODZILLA VS TITAN SERPENT — Did the right Titan win? 🐍 #Kaiju",
+            "Wenn du ihm nicht glaubst und er die Wahrheit sagt #kurzfilm",
+            "Road trip through Indiana with my dad #indiana #indianapolis",
+            "She said que sera and left 😭",
+            "我 love this",
+        ] {
+            assert!(!says(kept), "{kept}");
+        }
+        for gone in [
+            "day 8 of animating indian indie & hindi songs the way they are",
+            "When mom calls you 😂 #funny #indiancomedy",
+            "Ya no sabías cómo bajar a comer o como verla a los ojos, pero que risa",
+            "오늘 저녁은 고등어 From a screaming reel to crispy grilled mackerel",
+            "Когда мама зовёт ужинать #ai",
+            "Bhai kya scene hai yeh 😂",
+        ] {
+            assert!(says(gone), "{gone}");
+        }
+    }
+
+    #[test]
+    fn all_that_is_found_comes_and_each_clip_once() {
         let day = today();
         let search = Trends::default().search();
         let many = |name: &str, views: u64| {
@@ -1805,13 +2109,15 @@ mod tests {
         let out = look_up(&search, &|actor, input, _| {
             brought(match input["keywords"][0].as_str() {
                 _ if actor == TRENDING => many("sport", 9_000_000),
-                Some("beziehung") => many("liebe", 350_000),
+                Some("ai animation" | "funny") => many("trick", 350_000),
                 _ => Vec::new(),
             })
         });
         let found = out.found.expect("clips");
         let of = |name: &str| found.iter().filter(|c| c.owner.starts_with(name)).count();
-        assert_eq!((of("liebe"), of("sport")), (45, 5));
+        assert_eq!((of("trick"), of("sport"), found.len()), (60, 60, 120));
+        assert!(found[0].owner.starts_with("sport"));
+        assert!(at_most(TOPS[3], false) > at_most(TOPS[0], false));
     }
 
     #[test]
@@ -1877,6 +2183,55 @@ mod tests {
             ("wer", "2026-12-29")
         );
         assert_eq!(super::clip(&json!({ "error": "no_items" })), None);
+    }
+
+    #[test]
+    fn no_more_actors_work_at_once_than_an_account_may_have() {
+        use std::sync::atomic::AtomicUsize;
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let done = a_few_at_a_time(9, &|at| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(15));
+            now.fetch_sub(1, Ordering::SeqCst);
+            at * 2
+        });
+        let wanted: Vec<Option<usize>> = (0..9).map(|at| Some(at * 2)).collect();
+        assert_eq!(done, wanted);
+        assert!(most.load(Ordering::SeqCst) <= AT_ONCE);
+    }
+
+    #[test]
+    fn one_refused_beside_the_others_is_asked_again_alone() {
+        use std::sync::atomic::AtomicUsize;
+        let (asked, trending) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let search = Search {
+            wanted: 20,
+            days: 7,
+            least: 10_000,
+            marked: false,
+        };
+        let _ = look_up(&search, &|actor, _, _| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            if actor == TRENDING && trending.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Outcome::none(TrendError::NoMoney, 0.0);
+            }
+            Outcome {
+                found: Ok(Vec::new()),
+                cost: 0.0,
+                whole: true,
+                wordless: false,
+            }
+        });
+        assert_eq!(trending.load(Ordering::SeqCst), 2);
+        assert_eq!(asked.load(Ordering::SeqCst), 7);
+        // With nothing left at all nobody is asked twice.
+        asked.store(0, Ordering::SeqCst);
+        let out = look_up(&search, &|_, _, _| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            Outcome::none(TrendError::NoMoney, 0.0)
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 6);
+        assert!(matches!(out.found, Err(TrendError::NoMoney)));
     }
 
     #[test]
