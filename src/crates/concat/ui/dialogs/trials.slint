@@ -373,7 +373,7 @@ component PutIn inherits VerticalLayout {
                 spacing: 12px;
                 Line { text: I18n.t("trial.gap"); min-width: self.preferred-width; }
                 SceneSegments {
-                    width: 290px;
+                    width: 470px;
                     options: root.data.trial-gaps;
                     value: root.data.trial-gap;
                     chosen(index) => { root.chose(MakePick.trial-gap, index); }
@@ -479,7 +479,37 @@ export component TrialTab inherits VerticalLayout {
                     chosen(index) => { root.chose(MakePick.trial-graduates, index); }
                 }
             }
-            Words { text: I18n.t1("trial.stayOn", root.data.trial-until); font-size: Theme.fs-sm; }
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Words {
+                        text: root.data.trial-start == "" ? I18n.t("trial.atOnce") : root.data.trial-start;
+                        color: Theme.fg;
+                    }
+                }
+                if root.data.trial-start != "": Button {
+                    label: I18n.t("trial.earlier");
+                    clicked => { root.press(MakeAct.trial-sooner, 0); }
+                }
+                if root.data.trial-start != "": Button {
+                    label: I18n.t("trial.postpone");
+                    clicked => { root.press(MakeAct.trial-after, 0); }
+                }
+                if root.data.trial-start != "": Button {
+                    label: I18n.t("trial.nextDay");
+                    clicked => { root.press(MakeAct.trial-next-day, 0); }
+                }
+                Button {
+                    label: root.data.trial-start == "" ? I18n.t("trial.plan") : I18n.t("trial.atOnce");
+                    clicked => { root.press(MakeAct.trial-plan, 0); }
+                }
+            }
+            Words {
+                text: root.data.trial-limit + " " + I18n.t1("trial.stayOn", root.data.trial-until);
+                font-size: Theme.fs-sm;
+            }
             Button {
                 block: true;
                 large: true;

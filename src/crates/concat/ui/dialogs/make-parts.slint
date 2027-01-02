@@ -155,6 +155,12 @@ export enum MakeAct {
     trial-account,
     trial-agree,
     trial-halt,
+    /// When the draft goes out: at a time or at once, half an hour earlier
+    /// or later, and a day later.
+    trial-plan,
+    trial-sooner,
+    trial-after,
+    trial-next-day,
     trial-watch,
     trial-cover,
     trial-anew,
@@ -655,6 +661,9 @@ export struct MakeData {
     trial-share: float,
     /// When the last of them goes out.
     trial-until: string,
+    /// When the first is planned; empty for at once.
+    trial-start: string,
+    trial-limit: string,
 
     trends-open: bool,
     has-trends-key: bool,
