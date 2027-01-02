@@ -82,6 +82,8 @@ pub enum ExportMsg {
     /// Show the finished file in the file manager.
     Reveal,
     Start,
+    /// The film as it is, under a name that is free: the phone asks.
+    Film,
     /// Start over a file already there: the confirmation sheet's answer.
     Overwrite,
     Cancel,
@@ -185,6 +187,8 @@ pub struct ExportPane {
     pub copies: usize,
     /// The copies the export under way was told to make.
     making: concat_host::unique::Batch,
+    /// The folder of the project the export under way is of.
+    of: std::path::PathBuf,
     /// An HDR timeline written tone-mapped to SDR rather than as it is.
     pub sdr: bool,
     /// The typed bitrate in kbps, the one written when `custom`.
@@ -214,6 +218,7 @@ impl Default for ExportPane {
             unique: false,
             copies: 5,
             making: Default::default(),
+            of: Default::default(),
             sdr: false,
             bitrate: 8000,
             phase: ExportPhase::Idle,
@@ -273,6 +278,7 @@ impl ExportPane {
                 if let Some(why) = &broken {
                     let said = tf("export.broken", &[why]);
                     studio.notify(&said, true);
+                    studio.make.film_made(&self.of, written.as_ref(), false);
                     if self.phase == ExportPhase::Done && self.written == written {
                         self.message = said;
                     }
@@ -343,6 +349,7 @@ impl ExportPane {
                 }
             }
             ExportMsg::Start => self.start(studio),
+            ExportMsg::Film => self.film(studio),
             ExportMsg::Overwrite => self.begin(studio, true),
             ExportMsg::Cancel => {
                 studio.host.exporter.cancel();
@@ -365,6 +372,7 @@ impl ExportPane {
                 self.phase = ExportPhase::Done;
                 self.progress = 1.0;
                 self.written = written.clone();
+                studio.make.film_made(&self.of, written.as_ref(), true);
                 studio.notify(&t("export.exportFinished"), false);
                 let making = std::mem::take(&mut self.making);
                 let even = self.happy_one || !making.copies.is_empty();
@@ -612,6 +620,35 @@ impl ExportPane {
 
     /// [`ExportPane::start`], with `overwrite` saying the person has
     /// answered the sheet that asked about the file already there.
+    /// The folder of the project the export under way is of.
+    pub fn of(&self) -> &std::path::Path {
+        &self.of
+    }
+
+    /// The whole film as it is, beside the ones made before, without the
+    /// sheet: the phone asks for it.
+    fn film(&mut self, studio: &mut Studio) {
+        if self.phase == ExportPhase::Running {
+            return;
+        }
+        let open = self.open;
+        self.update(ExportMsg::Open, studio);
+        self.open = open;
+        let (name, unique) = (self.name.clone(), std::mem::take(&mut self.unique));
+        let folder = std::path::PathBuf::from(&self.folder);
+        let container = self.codec(studio).container();
+        let free = (1..)
+            .map(|number| match number {
+                1 => name.clone(),
+                number => format!("{name} {number}"),
+            })
+            .find(|name| !folder.join(format!("{name}.{container}")).exists());
+        self.name = free.unwrap_or_else(|| name.clone());
+        self.begin(studio, false);
+        self.name = name;
+        self.unique = unique;
+    }
+
     fn begin(&mut self, studio: &mut Studio, overwrite: bool) {
         if studio.session.is_none() {
             return;
@@ -695,6 +732,7 @@ impl ExportPane {
         let titles = std::sync::Arc::clone(&studio.host.titles);
         let monitor = studio.host.monitor.clone();
 
+        self.of = session.path().into();
         studio.pause();
         self.phase = ExportPhase::Running;
         self.progress = 0.0;

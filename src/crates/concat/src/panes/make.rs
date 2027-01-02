@@ -43,6 +43,7 @@ use crate::studio::Studio;
 use crate::ui::{MakeAct, MakeData, MakeField, MakePick};
 
 mod accounts;
+mod afar;
 mod cards;
 mod chat;
 mod ear;
@@ -56,6 +57,7 @@ mod talk;
 mod watch;
 
 use accounts::Signing;
+pub use afar::inbox;
 use cards::Confirm;
 pub use ear::Ear;
 use ear::Hearing;
@@ -86,6 +88,9 @@ pub enum MakeMsg {
     /// The person's phone asks for something, and waits for what came of
     /// it.
     Phone(serde_json::Value, std::sync::mpsc::Sender<phone::Done>),
+    /// The chat of that name that belongs to no film, or a new one: the
+    /// phone asks for it.
+    Talk(Option<String>),
     /// The voice of a card is over.
     Hush(u64),
     /// The scene of the scene card, onto the queue.
@@ -305,6 +310,8 @@ pub struct MakePane {
     shown: Option<Shown>,
     out: Out,
     radar: Radar,
+    /// What the phone wants the film to be that it has just begun.
+    wanted: Option<afar::Wanted>,
 }
 
 /// What stopped a site, in words.
@@ -639,11 +646,13 @@ impl MakePane {
                 let done = crate::i18n::in_language("ru", || self.phone_act(&order, studio));
                 let _ = answer.send(done);
             }
+            MakeMsg::Talk(name) => self.talk_afar(name, studio),
             MakeMsg::Hush(card) => self.hushed(card),
             MakeMsg::AddScene => self.add_scene(studio),
             MakeMsg::Begin(idea, pictures, brief) => {
                 self.open = true;
                 self.view = 0;
+                self.begin_wanted(&idea, studio);
                 self.attached = pictures;
                 self.ask_with(idea, brief, studio);
             }

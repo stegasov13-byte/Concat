@@ -129,7 +129,10 @@ fn last_seen(seen: u64) -> String {
 impl PhonePane {
     pub fn update(&mut self, msg: PhoneMsg, studio: &mut Studio) {
         match msg {
-            PhoneMsg::Launch => self.follow(studio),
+            PhoneMsg::Launch => {
+                login::renew();
+                self.follow(studio);
+            }
             PhoneMsg::Press(act, row) => self.press(act, row, studio),
         }
     }
@@ -148,6 +151,11 @@ impl PhonePane {
                 studio.prefs.phone.awake = row == 1;
                 studio.prefs.save(&studio.host.dirs);
                 self.follow(studio);
+            }
+            PhoneAct::Login => {
+                if let Err(error) = login::set(row == 1) {
+                    studio.notify(&tf("phone.atLoginFailed", &[&error]), true);
+                }
             }
             PhoneAct::ShowKey => self.key_shown = !self.key_shown,
             PhoneAct::NewCode => self.new_code(),
@@ -181,7 +189,8 @@ impl PhonePane {
         if self.remote.is_none() {
             let file = studio.host.dirs.config.join("phones.json");
             let small = studio.host.dirs.data.join("phone");
-            match Remote::start(phone::PORT, file, Box::new(Window { small })) {
+            let photos = crate::panes::make::inbox(&studio.host.dirs.data);
+            match Remote::start(phone::PORT, file, Box::new(Window { small, photos })) {
                 Ok(remote) => self.remote = Some(remote),
                 Err(error) => {
                     log::warn!("phone: {error}");
@@ -260,6 +269,8 @@ impl PhonePane {
         PhoneData {
             on: studio.prefs.phone.enabled,
             awake: studio.prefs.phone.awake,
+            login_there: cfg!(target_os = "macos"),
+            login: login::is_set(),
             error: self.error.as_str().into(),
             served: self.remote.is_some(),
             has_code: code.is_some(),
@@ -305,12 +316,109 @@ fn own_name() -> Option<String> {
     (!name.is_empty()).then(|| format!("{name}.local"))
 }
 
+/// The program opens by itself when the person signs in to the computer.
+/// Whether it does is the file's being there and nothing else, so what the
+/// switch shows is what will happen.
+mod login {
+    use super::*;
+
+    const LABEL: &str = "app.concat.editor.login";
+
+    fn file() -> Option<PathBuf> {
+        let agents = dirs::home_dir()?.join("Library").join("LaunchAgents");
+        cfg!(target_os = "macos").then(|| agents.join(format!("{LABEL}.plist")))
+    }
+
+    /// The program's bundle, where it can be started from another time.
+    fn bundle() -> Result<PathBuf, String> {
+        let program = std::env::current_exe().map_err(|error| error.to_string())?;
+        bundle_of(&program).ok_or_else(|| t("phone.moveApp"))
+    }
+
+    pub(super) fn bundle_of(program: &Path) -> Option<PathBuf> {
+        let bundle = program
+            .ancestors()
+            .find(|folder| folder.extension().is_some_and(|held| held == "app"))?;
+        // One opened from the disk image or out of the downloads runs from a
+        // place that is gone afterwards.
+        let passing = bundle.starts_with("/Volumes")
+            || bundle
+                .components()
+                .any(|part| part.as_os_str() == "AppTranslocation");
+        (!passing).then(|| bundle.to_owned())
+    }
+
+    pub(super) fn order(bundle: &Path) -> String {
+        let path = bundle
+            .to_string_lossy()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{LABEL}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/open</string>
+		<string>-g</string>
+		<string>{path}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+</dict>
+</plist>
+"#
+        )
+    }
+
+    pub(super) fn is_set() -> bool {
+        file().is_some_and(|file| file.is_file())
+    }
+
+    pub(super) fn set(on: bool) -> Result<(), String> {
+        let file = file().ok_or_else(|| "macOS".to_owned())?;
+        if !on {
+            return match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(error.to_string())
+                }
+                _ => Ok(()),
+            };
+        }
+        let order = order(&bundle()?);
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, order))
+            .map_err(|error| error.to_string())
+    }
+
+    /// The program may have been put elsewhere since.
+    pub(super) fn renew() {
+        if is_set()
+            && let Ok(bundle) = bundle()
+            && let Some(file) = file()
+            && std::fs::read_to_string(&file).is_ok_and(|held| held != order(&bundle))
+            && let Err(error) = set(true)
+        {
+            log::warn!("phone: opening at sign-in: {error}");
+        }
+    }
+}
+
 // ── what the phone reaches ──
 
 /// The window, from the door's threads.
 struct Window {
     /// Small copies of pictures.
     small: PathBuf,
+    /// The pictures the phone sent.
+    photos: PathBuf,
 }
 
 fn gone() -> String {
@@ -347,9 +455,13 @@ impl Desk for Window {
         hear(file)
     }
 
+    fn photo(&self, file: &Path) -> Result<String, String> {
+        keep_photo(file, &self.photos)
+    }
+
     fn file(&self, name: &str) -> Option<PathBuf> {
         let wanted = name.to_owned();
-        let file = ask(move |studio| studio.make.phone_file(&wanted)).ok()??;
+        let file = ask(move |studio| studio.make.phone_file(&wanted, studio)).ok()??;
         Some(smaller(&file, &self.small.join(format!("{name}.jpg"))).unwrap_or(file))
     }
 
@@ -378,6 +490,33 @@ impl Desk for Window {
             body: came.into_reader(),
         })
     }
+}
+
+/// Keeps the picture at `file` in `folder`, written anew so that nothing but
+/// the picture is in it, and lets go of those nobody has used for a month.
+fn keep_photo(file: &Path, folder: &Path) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let trouble = |error: &dyn std::fmt::Display| format!("Фото не открылось: {error}");
+    let bytes = std::fs::read(file).map_err(|error| trouble(&error))?;
+    let picture = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+        .map_err(|error| trouble(&error))?;
+    std::fs::create_dir_all(folder).map_err(|error| trouble(&error))?;
+    let month = Duration::from_secs(30 * 86_400);
+    for held in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let age = held.metadata().and_then(|held| held.modified());
+        if age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > month)) {
+            let _ = std::fs::remove_file(held.path());
+        }
+    }
+    let mut hasher = std::hash::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let name = format!("{:016x}", hasher.finish());
+    let mut made = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut made, 93)
+        .encode_image(&picture.into_rgb8())
+        .map_err(|error| trouble(&error))?;
+    std::fs::write(folder.join(format!("{name}.jpg")), made).map_err(|error| trouble(&error))?;
+    Ok(name)
 }
 
 /// A copy of a large picture that a phone loads quickly, at `copy`; nothing
@@ -425,6 +564,38 @@ mod tests {
     #[test]
     fn a_key_is_read_in_fours() {
         assert_eq!(in_fours("0123456789abcdef"), "0123 4567 89ab cdef");
+    }
+
+    #[test]
+    fn the_program_opens_by_itself_from_where_it_stays() {
+        let inside = |bundle: &str| PathBuf::from(format!("{bundle}/Contents/MacOS/concat"));
+        let app = "/Applications/Tarvelo Studio.app";
+        assert_eq!(login::bundle_of(&inside(app)), Some(app.into()));
+        for passing in [
+            "/Volumes/Tarvelo Studio/Tarvelo Studio.app",
+            "/private/var/folders/a/T/AppTranslocation/B/d/Tarvelo Studio.app",
+        ] {
+            assert_eq!(login::bundle_of(&inside(passing)), None);
+        }
+        assert_eq!(login::bundle_of(Path::new("/usr/local/bin/concat")), None);
+        assert!(login::order(Path::new("/A&B/T.app")).contains("<string>/A&amp;B/T.app</string>"));
+    }
+
+    #[test]
+    fn a_picture_is_kept_and_anything_else_is_not() {
+        let folder = std::env::temp_dir().join(format!("tarvelo-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let sent = folder.join("sent.jpg");
+        image::RgbImage::from_pixel(40, 30, image::Rgb([9, 90, 200]))
+            .save(&sent)
+            .expect("a picture");
+        let inbox = folder.join("photos");
+        let name = keep_photo(&sent, &inbox).expect("kept");
+        assert!(name.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(inbox.join(format!("{name}.jpg")).is_file());
+        std::fs::write(&sent, [0xff, 0xd8, 0xff, 1, 2, 3]).expect("no picture");
+        assert!(keep_photo(&sent, &inbox).is_err());
+        std::fs::remove_dir_all(&folder).expect("gone");
     }
 
     #[test]

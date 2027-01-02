@@ -74,6 +74,11 @@ pub enum CaptionsMsg {
     LanguageChanged(i32),
     /// Row in the words-on-screen choice: see [`CaptionsPane::split`].
     SplitChanged(i32),
+    /// Every clip's voice, one after the other, in the place of the captions
+    /// there are: the phone asks for it.
+    All,
+    /// Every caption off the timeline.
+    None,
     /// Run the pass the sheet describes.
     Begin,
     Cancel,
@@ -221,6 +226,8 @@ pub struct CaptionsPane {
     maker: style::StyleMaker,
     /// The captions selected in the caption list.
     list_selected: Vec<ItemId>,
+    /// The clips still to be heard after the one that is, the last first.
+    pub rest: Vec<String>,
     /// The row last clicked in it, which a Shift-click selects from.
     list_anchor: Option<usize>,
 }
@@ -294,6 +301,13 @@ impl CaptionsPane {
                 studio.prefs.save(&studio.host.dirs);
             }
             CaptionsMsg::SplitChanged(index) => self.split = (index.max(0) as usize).min(3),
+            CaptionsMsg::All => self.hear_all(studio),
+            CaptionsMsg::None => {
+                self.rest.clear();
+                if !self.running {
+                    clear_captions(studio);
+                }
+            }
             CaptionsMsg::Begin => {
                 if self.from_voice {
                     self.run_sound(studio);
@@ -302,6 +316,7 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::Cancel => {
+                self.rest.clear();
                 studio.host.transcriber.cancel();
                 self.running = false;
                 self.open = false;
@@ -360,11 +375,16 @@ impl CaptionsPane {
                             let _told = crate::studio::Asked::told();
                             studio.apply(Command::Batch { commands });
                             studio.notify(&tf("captions.addedCaptions", &[&count]), false);
-                            self.after_heard(studio);
+                            if self.rest.is_empty() {
+                                self.after_heard(studio);
+                            }
                         }
                     }
                     // Asked for: the sheet is already on its way down.
-                    Err(Halt::Cancelled) => self.open = false,
+                    Err(Halt::Cancelled) => {
+                        self.rest.clear();
+                        self.open = false;
+                    }
                     // Closed while it ran: the panel is not there to say
                     // it, so the notice does, and the panel too next time.
                     Err(Halt::Failed(error)) => {
@@ -374,6 +394,7 @@ impl CaptionsPane {
                         self.message = error;
                     }
                 }
+                self.hear_next(studio);
             }
             // Asked with the studio unborrowed, on a turn of its own; see
             // `host::after_dialog`.
@@ -884,6 +905,51 @@ impl CaptionsPane {
         );
     }
 
+    /// Hears every clip on the timeline that has a voice. The captions there
+    /// are go first: twice the same words are not wanted.
+    fn hear_all(&mut self, studio: &mut Studio) {
+        if self.running {
+            return;
+        }
+        let open = self.open;
+        self.open_on(studio, None, true);
+        self.open = open;
+        let doc = studio.committed();
+        let pictured: Vec<String> = doc_view::items(doc)
+            .into_iter()
+            .filter(|(_, item)| doc_view::kind(doc, item) == doc_view::Kind::Video)
+            .map(|(id, _)| id.to_string())
+            .collect();
+        let all: Vec<String> = sources(studio).into_iter().map(|held| held.id).collect();
+        let (seen, heard): (Vec<String>, Vec<String>) =
+            all.into_iter().partition(|id| pictured.contains(id));
+        // A film's people are heard in its clips; music under them is not
+        // listened to.
+        self.rest = if seen.is_empty() { heard } else { seen };
+        self.rest.reverse();
+        if self.rest.is_empty() {
+            self.message = t("captions.nothingSaidClip");
+            return;
+        }
+        if installed(&studio.settings.transcribers).is_empty() {
+            self.rest.clear();
+            self.message = t("captions.downloadTranscriberModelFirst");
+            return;
+        }
+        clear_captions(studio);
+        self.hear_next(studio);
+    }
+
+    fn hear_next(&mut self, studio: &mut Studio) {
+        while !self.running
+            && let Some(clip) = self.rest.pop()
+        {
+            self.clip = Some(clip);
+            self.chosen_with = studio.sole_selection();
+            self.run_sound(studio);
+        }
+    }
+
     /// Whether the model the sheet has chosen hears only English.
     fn english_only(&self, studio: &Studio) -> bool {
         installed(&studio.settings.transcribers)
@@ -1264,6 +1330,18 @@ fn list_rows(studio: &Studio) -> Vec<CaptionRow> {
         .showing
         .map(|sequence| caption_rows(doc, sequence, None))
         .unwrap_or_default()
+}
+
+/// How many captions there are.
+pub fn captions_there(studio: &Studio) -> usize {
+    list_rows(studio).len()
+}
+
+fn clear_captions(studio: &mut Studio) {
+    let items: Vec<ItemId> = list_rows(studio).iter().map(|row| row.id).collect();
+    if !items.is_empty() {
+        edit_captions(studio, vec![CaptionEdit::Delete { items }]);
+    }
 }
 
 /// The caption list's edits as one step.
