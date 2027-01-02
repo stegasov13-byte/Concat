@@ -58,6 +58,9 @@ export enum MakeAct {
     talk-leave,
     talk-new,
     talk-open,
+    talk-ask,
+    talk-drop,
+    talk-keep,
     back-to-film,
     skills-pick,
     skill-tick,
@@ -237,6 +240,8 @@ export struct MakeTalkRow {
     writing: bool,
     unread: bool,
     current: bool,
+    /// Whether it is to go is being asked.
+    asked: bool,
 }
 
 export struct MakeAccountRow {

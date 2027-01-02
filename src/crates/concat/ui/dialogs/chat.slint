@@ -8,7 +8,7 @@
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
-import { Button, CopyChip, Field } from "../primitives/modal.slint";
+import { Button, CopyChip, Field, Sure } from "../primitives/modal.slint";
 import { PaneScroll } from "../workspace/pane.slint";
 import { Words } from "scene.slint";
 import {
@@ -878,11 +878,12 @@ export component TalkPanel inherits Rectangle {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 2px;
-                        for talk[row] in root.data.talks: Rectangle {
-                            height: 48px;
+                        for talk[row] in root.data.talks: line := Rectangle {
+                            property <bool> near: (over.has-hover || cross.has-hover) && !talk.asked;
+                            height: talk.asked ? 66px : 48px;
                             border-radius: 9px;
-                            background: talk.current ? Theme.launch-field
-                                : over.has-hover ? Theme.launch-raised : Colors.transparent;
+                            background: talk.current || talk.asked ? Theme.launch-field
+                                : line.near ? Theme.launch-raised : Colors.transparent;
                             accessible-role: button;
                             accessible-label: talk.title;
                             accessible-action-default => { root.press(MakeAct.talk-open, row); }
@@ -890,9 +891,9 @@ export component TalkPanel inherits Rectangle {
                                 mouse-cursor: pointer;
                                 clicked => { root.press(MakeAct.talk-open, row); }
                             }
-                            VerticalLayout {
+                            if !talk.asked: VerticalLayout {
                                 padding-left: 10px;
-                                padding-right: 18px;
+                                padding-right: line.near ? 38px : 18px;
                                 alignment: center;
                                 spacing: 2px;
                                 Text {
@@ -911,7 +912,39 @@ export component TalkPanel inherits Rectangle {
                                     min-width: 0px;
                                 }
                             }
-                            if talk.unread: Rectangle {
+                            Rectangle {
+                                x: parent.width - self.width - 7px;
+                                y: (parent.height - self.height) / 2;
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 7px;
+                                visible: line.near;
+                                background: cross.has-hover ? Theme.line-strong : Theme.line;
+                                accessible-role: button;
+                                accessible-label: I18n.t("common.delete");
+                                accessible-action-default => { root.press(MakeAct.talk-ask, row); }
+                                Icon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    glyph: Glyph.close;
+                                    size: 12px;
+                                    weight: 2.2;
+                                    tint: Theme.fg;
+                                }
+                                cross := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.press(MakeAct.talk-ask, row); }
+                                }
+                            }
+                            if talk.asked: Sure {
+                                x: 10px;
+                                width: parent.width - 16px;
+                                question: I18n.t("talk.dropAsk");
+                                answer: I18n.t("talk.dropYes");
+                                yes => { root.press(MakeAct.talk-drop, row); }
+                                no => { root.press(MakeAct.talk-keep, row); }
+                            }
+                            if talk.unread && !line.near && !talk.asked: Rectangle {
                                 x: parent.width - 15px;
                                 width: 7px;
                                 height: 7px;
