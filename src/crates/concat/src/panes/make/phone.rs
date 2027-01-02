@@ -5,8 +5,9 @@
 //!
 //! The phone's page is in Russian whatever the window is in, so the words
 //! made here are too. What costs something is done only when the order says
-//! that the person agreed to it, and to how much. There is no order for a
-//! key, a password, a sign-in or for publishing: those stay at the window.
+//! that the person agreed to it, and to how much; and so is what everybody
+//! will see. There is no order for a key, a password or a sign-in: those
+//! stay at the window. `afar` has the orders that make a film as a whole.
 
 use super::cards::{Progress, progress};
 use super::radar::{Reading, called, dollars};
@@ -23,7 +24,7 @@ pub type Done = Result<Value, String>;
 
 /// What `path` is asked for by: the phone is never told a path, and can ask
 /// for nothing it was not given the name of.
-fn name_of(path: &Path) -> String {
+pub fn name_of(path: &Path) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     path.hash(&mut hasher);
@@ -93,6 +94,7 @@ impl MakePane {
                 "chat": self.phone_chat(&jobs),
                 "queue": self.phone_queue(&jobs),
                 "videos": self.phone_videos(),
+                "afar": self.afar_state(studio),
                 "notice": {
                     "token": studio.toast.token,
                     "text": studio.toast.message,
@@ -264,6 +266,7 @@ impl MakePane {
         json!({
             "view": self.view,
             "current": self.steps.current() as usize,
+            "free": self.free(),
             "over": self.steps.accepted(Step::Publish),
             "steps": steps,
             "said": said,
@@ -294,7 +297,7 @@ impl MakePane {
 
     /// The most `card` may cost, in the words of what it costs; nothing when
     /// it is free.
-    fn phone_cost(&self, card: &Card) -> String {
+    pub(super) fn phone_cost(&self, card: &Card) -> String {
         let credits = match Step::at(card.step) {
             Step::Video => self.clip.most(),
             Step::People | Step::Publish if self.site == 0 => {
@@ -328,6 +331,7 @@ impl MakePane {
                 json!({
                     "id": card.id,
                     "name": card.name,
+                    "voice": self.steps.casting.get(&card.kind),
                     "kind": show::kind_name(&card.kind),
                     "text": card.text,
                     "seconds": card.seconds,
@@ -400,7 +404,7 @@ impl MakePane {
     }
 
     /// The file the phone was given `name` for.
-    pub fn phone_file(&self, name: &str) -> Option<PathBuf> {
+    pub fn phone_file(&self, name: &str, studio: &Studio) -> Option<PathBuf> {
         let jobs = self.jobs();
         let taken = self.radar.taken.iter();
         taken
@@ -412,6 +416,7 @@ impl MakePane {
             .chain(jobs.iter().filter_map(|job| job.order.images.first()))
             .find(|path| name_of(path) == name)
             .cloned()
+            .or_else(|| self.afar_file(name, studio))
     }
 
     /// The address of the clip the phone was given `name` for.
@@ -544,7 +549,10 @@ impl MakePane {
                 }
                 fine()
             }
-            _ => self.phone_project(order, studio),
+            _ => match self.phone_afar(order, studio) {
+                Some(done) => done,
+                None => self.phone_project(order, studio),
+            },
         };
         if done.is_ok() {
             log::info!("phone: {}", text("do"));
@@ -565,8 +573,11 @@ impl MakePane {
 
     /// What is pressed in the open project.
     fn phone_project(&mut self, order: &Value, studio: &mut Studio) -> Done {
-        if self.project.is_none() {
-            return Err("На Mac не открыт проект.".to_owned());
+        // A chat that belongs to no film is talked in, and no more.
+        let what = order["do"].as_str().unwrap_or_default();
+        let talked = self.talk.is_some() && matches!(what, "ask" | "stop-asking" | "change");
+        if self.project.is_none() && !talked {
+            return Err("Сначала откройте ролик.".to_owned());
         }
         let text = |name: &str| order[name].as_str().unwrap_or_default();
         let number = |name: &str| {
@@ -592,6 +603,7 @@ impl MakePane {
                 if question.is_empty() {
                     return Err("Напишите или скажите, что нужно.".to_owned());
                 }
+                self.attached = self.sent_pictures(&order["photos"], studio)?;
                 self.ask(question, studio);
                 return fine();
             }
@@ -811,8 +823,8 @@ mod tests {
         let video = &state["videos"][0];
         assert_eq!(video["accepted"], false);
         let file = video["file"].as_str().expect("a name").to_owned();
-        assert_eq!(pane.phone_file(&file), Some(clip));
-        assert_eq!(pane.phone_file("../Block 1.mp4"), None);
+        assert_eq!(pane.phone_file(&file, &studio), Some(clip.clone()));
+        assert_eq!(pane.phone_file("../Block 1.mp4", &studio), None);
         // Neither a path nor a key goes to the phone.
         let text = state.to_string();
         assert!(!text.contains("/private"), "{text}");
@@ -845,7 +857,52 @@ mod tests {
         pane.steps.card(made).expect("the card").files = vec!["new.mp4".into()];
         assert_eq!(pane.phone_state(&studio)["videos"][0]["accepted"], false);
 
-        for other in ["publish", "key", "sign-in", "quit", ""] {
+        // The film goes out only once the person agreed to this film, these
+        // words and this account.
+        let order = json!({ "do": "publish", "file": file });
+        refused(pane.phone_act(&order, &mut studio));
+        pane.steps.films = vec![clip.clone()];
+        refused(pane.phone_act(&order, &mut studio));
+        pane.out.profile = Some(Profile {
+            id: "1".into(),
+            name: "me".into(),
+            reels: Vec::new(),
+        });
+        let asked = pane.phone_act(&order, &mut studio).expect("an answer");
+        let agreed = asked["agree"].as_str().expect("asked").to_owned();
+        assert!(asked["text"].as_str().expect("words").contains("me"));
+        let changed = json!({ "do": "caption", "text": "Other words" });
+        pane.phone_act(&changed, &mut studio).expect("kept");
+        let order = json!({ "do": "publish", "file": file, "agreed": agreed });
+        let asked = pane.phone_act(&order, &mut studio).expect("an answer");
+        assert_ne!(asked["agree"], agreed.as_str());
+        assert!(pane.out.busy == 0 && pane.out.clip.is_none());
+        assert!(pane.steps.published.is_empty());
+
+        // What is about to be sent is told before, with its price.
+        let launch = pane
+            .phone_act(&json!({ "do": "launch" }), &mut studio)
+            .expect("told");
+        assert_eq!(launch["rows"][0]["name"], "Block 2");
+        assert_eq!(launch["most"], 120);
+        assert_eq!(launch["free"], false);
+        assert!(pane.jobs().is_empty());
+
+        // A picture is one the phone sent, and never a path.
+        for name in ["../../x", "nothere", ""] {
+            let order = json!({ "do": "new", "idea": "x", "photos": [name] });
+            refused(pane.phone_act(&order, &mut studio));
+        }
+        refused(pane.phone_act(&json!({ "do": "open", "name": "x" }), &mut studio));
+        refused(pane.phone_act(
+            &json!({ "do": "set", "what": "mode", "value": 9 }),
+            &mut studio,
+        ));
+        let order = json!({ "do": "set", "what": "mode", "value": 0 });
+        pane.phone_act(&order, &mut studio).expect("set");
+        assert_eq!(pane.clip.mode, 0);
+
+        for other in ["key", "sign-in", "quit", ""] {
             let order = json!({ "do": other, "id": made });
             refused(pane.phone_act(&order, &mut studio));
         }
