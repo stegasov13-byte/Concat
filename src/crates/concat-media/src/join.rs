@@ -178,6 +178,139 @@ pub fn join_video(parts: &[Part], output: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A file that is read for [`together`]: which of its streams go where, and
+/// the packet that is next.
+struct Source {
+    input: ffmpeg::format::context::Input,
+    path: PathBuf,
+    /// The stream here, its time base, and the stream there.
+    streams: Vec<(usize, ffmpeg::Rational, usize)>,
+    next: Option<(ffmpeg::Packet, usize)>,
+}
+
+impl Source {
+    fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            input: ffmpeg::format::input(path).map_err(|error| ffi::fail("open", path, error))?,
+            path: path.to_path_buf(),
+            streams: Vec::new(),
+            next: None,
+        })
+    }
+
+    /// Reads on to the next packet that is wanted.
+    fn advance(&mut self) -> Result<()> {
+        self.next = None;
+        loop {
+            let mut packet = ffmpeg::Packet::empty();
+            match packet.read(&mut self.input) {
+                Ok(()) => {
+                    let of = |(here, ..): &(usize, _, _)| *here == packet.stream();
+                    if let Some(at) = self.streams.iter().position(of) {
+                        self.next = Some((packet, at));
+                        return Ok(());
+                    }
+                }
+                Err(ffmpeg::Error::Eof) => return Ok(()),
+                Err(error) => return Err(ffi::fail("read", &self.path, error)),
+            }
+        }
+    }
+
+    /// When the next packet is due, in seconds.
+    fn due(&self) -> Option<f64> {
+        let (packet, at) = self.next.as_ref()?;
+        let base = self.streams[*at].1;
+        let ticks = packet.dts().or(packet.pts()).unwrap_or(0);
+        Some(ticks as f64 * f64::from(base.numerator()) / f64::from(base.denominator()))
+    }
+}
+
+/// Copies the picture of `video` and the sound of `sound` into `output`,
+/// packet for packet, without encoding anything again. Without a `sound`
+/// the one `video` has of its own goes along, if it has any.
+pub fn together(
+    video: &Path,
+    sound: Option<&Path>,
+    output: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    ffi::init();
+    let mut out =
+        ffmpeg::format::output(output).map_err(|error| ffi::fail("create", output, error))?;
+    let mut sources = vec![Source::open(video)?];
+    if let Some(sound) = sound {
+        sources.push(Source::open(sound)?);
+    }
+    let sounding = sources.len() - 1;
+    for (kind, from) in [
+        (ffmpeg::media::Type::Video, 0),
+        (ffmpeg::media::Type::Audio, sounding),
+    ] {
+        let Some(stream) = sources[from].input.streams().best(kind) else {
+            if kind == ffmpeg::media::Type::Video {
+                return Err(Error::NoVideoStream {
+                    path: video.to_path_buf(),
+                });
+            }
+            continue;
+        };
+        let (index, base) = (stream.index(), stream.time_base());
+        let mut added = out
+            .add_stream(encoder::find(ffmpeg::codec::Id::None))
+            .map_err(|error| ffi::fail("add stream", output, error))?;
+        added.set_parameters(stream.parameters());
+        added.set_time_base(base);
+        let there = added.index();
+        // SAFETY: the stream was just added and is this function's alone.
+        // The tag is the other container's; the muxer finds its own.
+        unsafe {
+            (*(*added.as_mut_ptr()).codecpar).codec_tag = 0;
+        }
+        sources[from].streams.push((index, base, there));
+    }
+    // What a player needs to begin stands first.
+    let mut options = ffmpeg::Dictionary::new();
+    options.set("movflags", "+faststart");
+    out.write_header_with(options)
+        .map_err(|error| ffi::fail("write header", output, error))?;
+    let bases: Vec<ffmpeg::Rational> = out.streams().map(|stream| stream.time_base()).collect();
+    let mut last: Vec<Option<i64>> = vec![None; bases.len()];
+    for source in &mut sources {
+        source.advance()?;
+    }
+    // Whichever is due first: a muxer keeps what is early in memory.
+    while let Some(source) = sources
+        .iter_mut()
+        .filter(|source| source.next.is_some())
+        .min_by(|a, b| a.due().unwrap_or(0.0).total_cmp(&b.due().unwrap_or(0.0)))
+    {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let Some((mut packet, at)) = source.next.take() else {
+            break;
+        };
+        let (_, from, there) = source.streams[at];
+        packet.rescale_ts(from, bases[there]);
+        if let Some(dts) = packet.dts() {
+            let dts = last[there].map_or(dts, |last| dts.max(last + 1));
+            packet.set_dts(Some(dts));
+            packet.set_pts(packet.pts().map(|pts| pts.max(dts)));
+            last[there] = Some(dts);
+        }
+        packet.set_stream(there);
+        packet.set_position(-1);
+        packet
+            .write_interleaved(&mut out)
+            .map_err(|error| ffi::fail("write packet", output, error))?;
+        source.advance()?;
+    }
+    out.write_trailer()
+        .map_err(|error| ffi::fail("write trailer", output, error))?;
+    Ok(())
+}
+
 /// `seconds` in ticks of `base`, to the nearest tick.
 fn ticks_of(seconds: Rational, base: ffmpeg::Rational) -> i64 {
     let ticks = seconds * Rational::new(i64::from(base.denominator()), i64::from(base.numerator()));
